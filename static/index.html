@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#071018">
+<title>VPN Route Control</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body class="booting">
+<div class="sky" aria-hidden="true">
+  <i class="orb o1"></i>
+  <i class="orb o2"></i>
+  <i class="orb o3"></i>
+  <i class="orb o4"></i>
+</div>
+
+<svg class="icon-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="icon-wifi" viewBox="0 0 24 24"><path d="M3 9a14 14 0 0 1 18 0M6 12a10 10 0 0 1 12 0m-9 3a5 5 0 0 1 6 0"/><circle cx="12" cy="19" r="1" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="icon-logout" viewBox="0 0 24 24"><path d="M10 4H5v16h5m4-4 4-4-4-4m4 4H9"/></symbol>
+  <symbol id="icon-ping" viewBox="0 0 24 24"><path d="M3 12h4l3-6 4 12 3-6h4"/></symbol>
+  <symbol id="icon-activate" viewBox="0 0 24 24"><path d="M12 3v9m-5-6a9 9 0 1 0 10 0"/></symbol>
+  <symbol id="icon-eye" viewBox="0 0 24 24"><path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/></symbol>
+  <symbol id="icon-pencil" viewBox="0 0 24 24"><path d="m4 16 11-11 4 4L8 20H4v-4Zm9-9 4 4"/></symbol>
+  <symbol id="icon-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13M10 11v5m4-5v5"/></symbol>
+  <symbol id="icon-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+  <symbol id="icon-update" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9ZM10 21h4"/></symbol>
+  <symbol id="icon-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+</svg>
+
+<div id="login" class="stage center">
+  <form class="glass lens login" id="login-form">
+    <p class="eyebrow">Панель маршрутов</p>
+    <h1>VPN Route Control</h1>
+    <label class="field">
+      <span>Пароль</span>
+      <input id="password" type="password" name="password" autocomplete="current-password" enterkeyhint="go" required>
+    </label>
+    <p class="form-error" id="login-error" role="alert"></p>
+    <button class="pill solid" type="submit">Войти</button>
+  </form>
+</div>
+
+<div id="dash" class="stage hidden">
+  <header class="top">
+    <div class="titles">
+      <p class="eyebrow">Панель маршрутов</p>
+      <h1>VPN Route Control</h1>
+    </div>
+    <div class="top-actions">
+      <nav class="tabs-top" aria-label="Разделы">
+        <button type="button" data-tab="home" aria-selected="true">AmneziaWG</button>
+        <button type="button" data-tab="net" aria-selected="false"><svg class="icon"><use href="#icon-wifi"/></svg>Сеть</button>
+        <button type="button" data-tab="access" aria-selected="false"><svg class="icon"><use href="#icon-lock"/></svg>Доступ</button>
+      </nav>
+      <div class="pill status wait" id="pill"><i id="dot"></i><span id="pill-text">Проверяю</span></div>
+      <button class="pill ghost" id="logout" type="button"><svg class="icon"><use href="#icon-logout"/></svg>Выйти</button>
+    </div>
+  </header>
+
+  <div id="view-home" class="home">
+    <div class="grid">
+    <section class="glass lens panel">
+      <div class="panel-head">
+        <div>
+          <p class="eyebrow">Библиотека</p>
+          <h2>Конфиги</h2>
+        </div>
+        <div class="row tight">
+          <button class="pill solid" id="add-open" type="button"><svg class="icon"><use href="#icon-plus"/></svg>Добавить</button>
+        </div>
+      </div>
+      <p class="banner" id="drift" hidden>Файл туннеля не совпадает ни с одним сохранённым.</p>
+      <div id="cards" class="cards"></div>
+    </section>
+
+    <div class="home-side">
+    <section class="glass lens panel live">
+      <p class="eyebrow">Сейчас в сети</p>
+      <h2 id="live-name">—</h2>
+      <p class="endpoint" id="live-endpoint">—</p>
+      <dl class="stats">
+        <div class="vpn-only"><dt>Рукопожатие</dt><dd id="st-hs">—</dd></div>
+        <div><dt>Температура устройства</dt><dd id="st-temp">—</dd></div>
+        <div class="vpn-only"><dt class="traffic-label"><svg class="icon traffic-icon receive" viewBox="0 0 24 24" aria-hidden="true"><g class="flow-arrow"><path d="M12 4v14m-5-5 5 5 5-5"/></g></svg>Принято</dt><dd id="st-rx">—</dd></div>
+        <div class="vpn-only"><dt class="traffic-label"><svg class="icon traffic-icon send" viewBox="0 0 24 24" aria-hidden="true"><g class="flow-arrow"><path d="M12 20V6m-5 5 5-5 5 5"/></g></svg>Отдано</dt><dd id="st-tx">—</dd></div>
+        <div class="wide"><dt>Адрес устройства в сети</dt><dd id="st-lan">—</dd></div>
+        <div><dt>Имя сети</dt><dd id="st-ssid">—</dd></div>
+        <div><dt>Состояние</dt><dd id="st-wifi">—</dd></div>
+      </dl>
+      <button class="pill ghost wide-btn" id="ping" type="button"><svg class="icon"><use href="#icon-ping"/></svg>Проверить связь</button>
+      <button class="pill ghost wide-btn" id="tunnel-toggle" type="button">Выключить VPN</button>
+    </section>
+    <aside class="awg-notice glass lens" id="awg-menu" aria-label="Обновления AmneziaWG">
+      <div class="awg-head">
+        <span class="awg-glyph" id="awg-glyph" aria-hidden="true">
+          <svg class="icon awg-icon"><use href="#icon-update"/></svg>
+          <i class="awg-badge" id="awg-badge" hidden></i>
+        </span>
+        <div class="awg-copy">
+          <p class="eyebrow">AmneziaWG · обновления</p>
+          <strong class="awg-caption" id="awg-state">Проверка версии</strong>
+        </div>
+      </div>
+      <p class="awg-sub" id="awg-note">Данные о пакетах загружаются</p>
+      <div class="awg-versions">
+        <div><span>Установлена</span><strong id="awg-installed">—</strong></div>
+        <div><span>Доступна</span><strong id="awg-available">—</strong></div>
+      </div>
+      <p class="form-error" id="awg-error" role="alert" hidden></p>
+      <button class="pill ghost awg-hit" id="awg-act" type="button" aria-label="Проверить обновления AmneziaWG">Проверить</button>
+    </aside>
+    </div>
+    </div>
+  </div>
+
+  <section id="view-net" class="hidden">
+    <section class="glass lens panel net-card clients-card">
+      <div class="panel-head">
+        <div>
+          <p class="eyebrow">Сейчас в сети</p>
+          <h2>Устройства</h2>
+        </div>
+        <p class="clients-count" id="st-clients">—</p>
+      </div>
+      <p class="hint" id="st-clients-note" hidden></p>
+      <ul class="clients" id="st-clients-list"></ul>
+    </section>
+    <form class="glass lens panel net-card" id="wifi-form">
+      <p class="eyebrow">Wi-Fi</p>
+      <h2>Сеть для телефонов</h2>
+      <p class="lede">Имя и пароль точки доступа. После сохранения телефоны отключатся и зайдут заново.</p>
+      <label class="field">
+        <span>Имя сети</span>
+        <input id="ssid" maxlength="32" autocomplete="off" required placeholder="Tunnel-WiFi">
+      </label>
+      <label class="field">
+        <span>Пароль</span>
+        <span class="passline">
+          <input id="wifi-pass" type="password" minlength="8" maxlength="63" autocomplete="new-password" required>
+          <button class="textbtn" id="wifi-show" type="button">Показать</button>
+        </span>
+      </label>
+      <p class="form-error" id="wifi-error" role="alert"></p>
+      <button class="pill solid wide-btn" id="wifi-save" type="submit"><svg class="icon"><use href="#icon-check"/></svg><span class="button-label">Сохранить</span></button>
+    </form>
+  </section>
+
+  <section id="view-access" class="hidden">
+    <form class="glass lens panel access-card" id="password-form">
+      <p class="eyebrow">Настройки доступа</p>
+      <h2>Пароль панели</h2>
+      <p class="lede">После смены пароля потребуется войти заново на всех устройствах.</p>
+      <label class="field">
+        <span>Текущий пароль</span>
+        <input id="current-password" type="password" autocomplete="current-password" required>
+      </label>
+      <label class="field">
+        <span>Новый пароль</span>
+        <input id="new-password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required>
+      </label>
+      <label class="field">
+        <span>Повторите новый пароль</span>
+        <input id="confirm-password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required>
+      </label>
+      <p class="form-error" id="password-error" role="alert"></p>
+      <button class="pill solid wide-btn" id="password-save" type="submit"><svg class="icon"><use href="#icon-check"/></svg><span class="button-label">Сменить пароль</span></button>
+    </form>
+  </section>
+
+  <nav class="tabbar glass lens" aria-label="Разделы">
+    <button type="button" data-tab="home" aria-selected="true">AmneziaWG</button>
+    <button type="button" data-tab="net" aria-selected="false"><svg class="icon"><use href="#icon-wifi"/></svg>Сеть</button>
+    <button type="button" data-tab="access" aria-selected="false"><svg class="icon"><use href="#icon-lock"/></svg>Доступ</button>
+  </nav>
+</div>
+
+<dialog id="add-dialog" class="glass lens">
+  <form id="add-form">
+    <p class="eyebrow">Новый</p>
+    <h2>Добавить конфиг</h2>
+    <p class="lede">Вставьте файл целиком, как его отдала Amnezia. Ключи останутся только здесь.</p>
+    <label class="field">
+      <span>Имя</span>
+      <input id="add-name" maxlength="40" placeholder="Дом, резерв, поездка" autocomplete="off">
+    </label>
+    <label class="field">
+      <span>Текст</span>
+      <textarea id="add-text" spellcheck="false" required placeholder="[Interface]"></textarea>
+    </label>
+    <p class="form-error" id="add-error" role="alert"></p>
+    <div class="row">
+      <button class="pill ghost" id="add-cancel" type="button">Отмена</button>
+      <button class="pill solid" type="submit">Сохранить</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="name-dialog" class="glass lens">
+  <form id="name-form">
+    <p class="eyebrow">Имя</p>
+    <h2>Переименовать</h2>
+    <label class="field">
+      <span>Как показывать в списке</span>
+      <input id="name-input" maxlength="40" required autocomplete="off">
+    </label>
+    <p class="form-error" id="name-error" role="alert"></p>
+    <div class="row">
+      <button class="pill ghost" id="name-cancel" type="button">Отмена</button>
+      <button class="pill solid" type="submit">Сохранить</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="ask-dialog" class="glass lens">
+  <form id="ask-form">
+    <h2 id="ask-title">Удалить конфиг?</h2>
+    <p class="lede" id="ask-text"></p>
+    <div class="row">
+      <button class="pill ghost" id="ask-cancel" type="button">Отмена</button>
+      <button class="pill danger" id="ask-ok" type="submit">Удалить</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" role="status"></div>
+<script src="/app.js"></script>
+</body>
+</html>

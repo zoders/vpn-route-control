@@ -1,0 +1,7 @@
+[Unit]
+Description=VPN Route Control gateway health
+After=vpn-route-control-gateway.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/vpn-route-control-health.sh

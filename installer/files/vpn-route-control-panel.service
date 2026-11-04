@@ -1,0 +1,14 @@
+[Unit]
+Description=VPN Route Control panel
+Wants=network-online.target
+After=network-online.target vpn-route-control-gateway.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -u /usr/local/sbin/vpn-route-control-panel.py
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

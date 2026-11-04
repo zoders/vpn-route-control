@@ -1,0 +1,40 @@
+#!/bin/sh
+set -eu
+. /etc/vpn-route-control/network.conf
+exec 9>/run/vpn-route-control.lock
+flock -n 9 || exit 0
+
+if [ "$(cat /sys/class/net/${WAN_IF}/carrier 2>/dev/null || true)" != 1 ]; then
+  exit 0
+fi
+ip -4 addr show dev "$AP_IF" | grep -q "inet ${AP_CIDR}" || /usr/local/sbin/vpn-route-control-address.sh
+if [ "$(cat /var/lib/vpn-route-control/tunnel-mode 2>/dev/null || true)" = direct ]; then
+  if systemctl is-active --quiet "awg-quick@${VPN_IF}.service"; then
+    systemctl stop "awg-quick@${VPN_IF}.service"
+  fi
+  nft list chain ip vrc-ap postrouting 2>/dev/null | grep -q "oifname \"${WAN_IF}\" masquerade" || /usr/local/sbin/vpn-route-control-rules.sh
+else
+  endpoint=$(/usr/local/sbin/vpn-route-control-endpoint.sh)
+  route=$(ip route get "$endpoint" 2>/dev/null || true)
+  case "$route" in
+    *"dev ${WAN_IF}"*) ;;
+    *) /usr/local/sbin/vpn-route-control-rules.sh ;;
+  esac
+  restart=0
+  if ! systemctl is-active --quiet "awg-quick@${VPN_IF}.service"; then
+    restart=1
+  else
+    latest=$(awg show "$VPN_IF" latest-handshakes 2>/dev/null | awk 'NR == 1 { print $2 }')
+    now=$(date +%s)
+    if [ -z "$latest" ] || [ "$latest" -eq 0 ] || [ $((now - latest)) -gt 180 ]; then restart=1; fi
+  fi
+  if [ "$restart" -eq 0 ] && ! ping -I "$VPN_IF" -c 1 -W 3 1.1.1.1 >/dev/null 2>&1; then restart=1; fi
+  if [ "$restart" -eq 1 ]; then
+    /usr/local/sbin/vpn-route-control-rules.sh
+    systemctl restart "awg-quick@${VPN_IF}.service"
+    /usr/local/sbin/vpn-route-control-rules.sh
+  fi
+fi
+
+systemctl is-active --quiet hostapd.service || systemctl restart hostapd.service
+systemctl is-active --quiet dnsmasq.service || systemctl restart dnsmasq.service

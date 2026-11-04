@@ -1,0 +1,682 @@
+const $ = (id) => document.getElementById(id);
+
+const login = $("login");
+const dash = $("dash");
+const cards = $("cards");
+let cardSig = "";
+let applyingId = "";
+let renameId = "";
+let deleteId = "";
+let pollTimer = 0;
+
+function toast(text, bad) {
+  const el = $("toast");
+  el.textContent = text;
+  el.classList.toggle("bad", !!bad);
+  el.classList.add("show");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => el.classList.remove("show"), 4600);
+}
+
+async function api(path, options) {
+  const opts = options || {};
+  const headers = {};
+  if (opts.body) headers["Content-Type"] = "application/json";
+  const res = await fetch(path, {
+    method: opts.method || "GET",
+    headers,
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+    credentials: "same-origin",
+  });
+  let data = {};
+  try { data = await res.json(); } catch (_err) { data = {}; }
+  if (!res.ok) {
+    const error = new Error(data.error || "Не получилось");
+    error.status = res.status;
+    throw error;
+  }
+  return data;
+}
+
+function showLogin() {
+  clearInterval(pollTimer);
+  $("password-form").reset();
+  $("password-error").textContent = "";
+  dash.classList.add("hidden");
+  login.classList.remove("hidden");
+  $("password").focus();
+}
+
+function showDash() {
+  login.classList.add("hidden");
+  dash.classList.remove("hidden");
+}
+
+function fmtBytes(value) {
+  if (value == null) return "—";
+  const units = ["Б", "КБ", "МБ", "ГБ"];
+  let size = value;
+  let index = 0;
+  while (size >= 1024 && index < units.length - 1) {
+    size /= 1024;
+    index += 1;
+  }
+  const digits = index === 0 || size >= 10 ? 0 : 1;
+  return size.toFixed(digits) + " " + units[index];
+}
+
+function devicesLabel(count) {
+  const n10 = count % 10;
+  const n100 = count % 100;
+  let word = "устройств";
+  if (n10 === 1 && n100 !== 11) word = "устройство";
+  else if (n10 >= 2 && n10 <= 4 && (n100 < 12 || n100 > 14)) word = "устройства";
+  return count + " " + word;
+}
+
+function fmtDuration(seconds) {
+  const whole = Math.max(0, Math.floor(seconds));
+  if (whole < 60) return "меньше минуты";
+  const minutes = Math.floor(whole / 60);
+  if (minutes < 60) return minutes + " мин";
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (hours < 48) return rest ? hours + " ч " + rest + " мин" : hours + " ч";
+  const days = Math.floor(hours / 24);
+  const left = hours % 24;
+  return left ? days + " дн " + left + " ч" : days + " дн";
+}
+
+function stationLines(station) {
+  const where = [];
+  if (station.ip) where.push(station.ip);
+  if (station.connected_s != null) where.push("в сети " + fmtDuration(station.connected_s));
+  const traffic = [];
+  if (station.rx != null) traffic.push("приняла " + fmtBytes(station.rx));
+  if (station.tx != null) traffic.push("отдала " + fmtBytes(station.tx));
+  return [where.join(" · "), traffic.join(", ")].filter(Boolean);
+}
+
+function paintClients(wifi) {
+  const count = Number.isFinite(wifi.clients) ? wifi.clients : 0;
+  const stations = Array.isArray(wifi.stations) ? wifi.stations : [];
+  let summary = "—";
+  if (!wifi.up) summary = "Точка не раздаёт";
+  else if (!count) summary = "Никого нет";
+  else summary = devicesLabel(count);
+  setText("st-clients", summary);
+  const note = $("st-clients-note");
+  const noteText = wifi.up && count > 0 && stations.length === 0
+    ? "Число подключений есть, а имена и адреса сейчас не прочитались."
+    : "";
+  note.hidden = !noteText;
+  if (note.textContent !== noteText) note.textContent = noteText;
+  const list = $("st-clients-list");
+  list.replaceChildren();
+  stations.forEach((station) => {
+    const item = document.createElement("li");
+    const who = document.createElement("div");
+    who.className = "who";
+    who.textContent = station.name || "Без имени";
+    item.append(who);
+    stationLines(station).forEach((line) => {
+      const meta = document.createElement("p");
+      meta.className = "meta";
+      meta.textContent = line;
+      item.append(meta);
+    });
+    list.append(item);
+  });
+}
+
+function fmtAge(seconds) {
+  if (seconds == null) return "нет";
+  if (seconds < 10) return "только что";
+  if (seconds < 60) return Math.floor(seconds / 10) * 10 + "+ с назад";
+  if (seconds < 3600) return Math.round(seconds / 60) + " мин назад";
+  return Math.round(seconds / 3600) + " ч назад";
+}
+
+function setText(id, value, tone) {
+  const el = $(id);
+  const next = value == null || value === "" ? "—" : String(value);
+  if (el.textContent !== next) {
+    el.textContent = next;
+  }
+  el.classList.toggle("ok", tone === "ok");
+  el.classList.toggle("bad", tone === "bad");
+}
+
+function paintStatus(status) {
+  const direct = status.mode === "direct";
+  const pill = $("pill");
+  pill.classList.toggle("ok", !direct && !!status.online);
+  pill.classList.toggle("bad", !direct && !status.online);
+  pill.classList.toggle("direct", direct);
+  pill.classList.remove("wait");
+  document.querySelector(".live").classList.toggle("is-online", !direct && !!status.online);
+  document.querySelector(".live").classList.toggle("is-direct", direct);
+  if (direct) {
+    $("pill-text").textContent = "Без VPN";
+  } else if (status.online) {
+    $("pill-text").textContent = "Связь есть";
+  } else {
+    $("pill-text").textContent = "Нет связи";
+  }
+  setText("live-name", direct ? "Прямое подключение" : (status.active_name || "Конфиг не выбран"));
+  setText("live-endpoint", direct ? "Устройства выходят в интернет через роутер" : (status.endpoint || "сервер не виден"));
+  $("ping").hidden = direct;
+  $("tunnel-toggle").textContent = direct ? (status.selected_id ? "Включить VPN" : "Добавьте и включите конфиг") : "Выключить VPN";
+  $("tunnel-toggle").disabled = direct && !status.selected_id;
+  setText("st-hs", fmtAge(status.handshake_age), status.online ? "ok" : "bad");
+  setText("st-temp", status.temp_c == null ? "—" : status.temp_c + "°");
+  setText("st-rx", fmtBytes(status.rx));
+  setText("st-tx", fmtBytes(status.tx));
+  setText("st-lan", status.lan_ip || "—");
+  const wifi = status.wifi || {};
+  const wifiState = wifi.label ? wifi.label.split("·")[0].trim() : (wifi.up ? "Работает" : "Недоступна");
+  setText("st-ssid", wifi.ssid || "—");
+  setText("st-wifi", wifiState || "—", wifi.up ? "ok" : "bad");
+  paintClients(wifi);
+}
+
+function button(label, act, className) {
+  const el = document.createElement("button");
+  el.type = "button";
+  el.dataset.act = act;
+  el.className = className;
+  const iconNames = { activate: "activate", preview: "eye", rename: "pencil", delete: "trash" };
+  const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  icon.classList.add("icon");
+  icon.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", "#icon-" + iconNames[act]);
+  icon.appendChild(use);
+  const text = document.createElement("span");
+  text.className = "button-label";
+  text.textContent = label;
+  el.append(icon, text);
+  return el;
+}
+
+function paintCards(payload) {
+  const signature = JSON.stringify({
+    drift: payload.drift,
+    selected_id: payload.selected_id,
+    items: (payload.items || []).map((item) => [
+      item.id, item.name, item.endpoint, item.address, item.active, item.last_result, item.broken,
+    ]),
+  });
+  $("drift").hidden = !payload.drift;
+  if (signature === cardSig) return;
+  cardSig = signature;
+  cards.replaceChildren();
+  if (!payload.items || !payload.items.length) {
+    const empty = document.createElement("p");
+    empty.className = "lede";
+    empty.textContent = "Пока пусто. Добавьте файл.";
+    cards.appendChild(empty);
+    return;
+  }
+  payload.items.forEach((item) => {
+    const card = document.createElement("article");
+    card.className = "card";
+    card.dataset.id = item.id;
+    if (item.active) card.classList.add("is-active");
+    if (applyingId === item.id) card.classList.add("is-applying");
+    const sheen = document.createElement("i");
+    sheen.className = "sheen";
+    sheen.setAttribute("aria-hidden", "true");
+    const top = document.createElement("div");
+    top.className = "card-top";
+    const title = document.createElement("h3");
+    title.textContent = item.name;
+    top.appendChild(title);
+    if (item.active) {
+      const tag = document.createElement("span");
+      tag.className = "tag";
+      tag.textContent = "Включён";
+      top.appendChild(tag);
+    } else if (item.id === payload.selected_id) {
+      const tag = document.createElement("span");
+      tag.className = "tag";
+      tag.textContent = "На паузе";
+      top.appendChild(tag);
+    }
+    const endpoint = document.createElement("p");
+    endpoint.className = "endpoint";
+    endpoint.textContent = item.endpoint || "без адреса";
+    const address = document.createElement("p");
+    address.className = "addr";
+    address.textContent = item.address || "";
+    const actions = document.createElement("div");
+    actions.className = "card-actions";
+    if (!item.active) actions.appendChild(button(applyingId === item.id ? "Включаю…" : "Включить", "activate", "pill solid"));
+    actions.appendChild(button("Показать", "preview", "pill ghost"));
+    actions.appendChild(button("Имя", "rename", "textbtn"));
+    actions.appendChild(button("Удалить", "delete", "textbtn"));
+    card.append(sheen, top, endpoint, address);
+    if (item.last_result && !item.active) {
+      const result = document.createElement("p");
+      result.className = "result";
+      result.textContent = item.last_result;
+      card.appendChild(result);
+    }
+    card.appendChild(actions);
+    cards.appendChild(card);
+  });
+  cards.querySelectorAll("button").forEach((el) => {
+    el.disabled = !!applyingId;
+  });
+}
+
+async function tick() {
+  try {
+    const [status, configs] = await Promise.all([api("/api/status"), api("/api/configs")]);
+    paintStatus(status);
+    paintCards(configs);
+  } catch (error) {
+    if (error.status === 401) showLogin();
+  }
+}
+
+function startPoll() {
+  clearInterval(pollTimer);
+  tick();
+  pollTimer = setInterval(tick, 3000);
+}
+
+function openDialog(id) {
+  const dialog = $(id);
+  if (!dialog.open) dialog.showModal();
+}
+
+function closeDialog(id) {
+  const dialog = $(id);
+  if (dialog.open) dialog.close();
+}
+
+$("login-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("login-error").textContent = "";
+  try {
+    await api("/api/login", { method: "POST", body: { password: $("password").value } });
+    $("password").value = "";
+    showDash();
+    cardSig = "";
+    startPoll();
+  } catch (error) {
+    $("login-error").textContent = error.message;
+    $("login-form").classList.remove("shake");
+    void $("login-form").offsetWidth;
+    $("login-form").classList.add("shake");
+  }
+});
+
+$("logout").addEventListener("click", async () => {
+  await api("/api/logout", { method: "POST", body: {} });
+  showLogin();
+});
+
+$("add-open").addEventListener("click", () => {
+  $("add-error").textContent = "";
+  openDialog("add-dialog");
+  $("add-name").focus();
+});
+$("add-cancel").addEventListener("click", () => closeDialog("add-dialog"));
+$("add-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("add-error").textContent = "";
+  try {
+    await api("/api/configs", {
+      method: "POST",
+      body: { name: $("add-name").value, text: $("add-text").value },
+    });
+    $("add-name").value = "";
+    $("add-text").value = "";
+    closeDialog("add-dialog");
+    cardSig = "";
+    toast("Конфиг сохранён");
+    tick();
+  } catch (error) {
+    $("add-error").textContent = error.message;
+  }
+});
+
+$("ping").addEventListener("click", async () => {
+  $("ping").disabled = true;
+  try {
+    const result = await api("/api/ping", { method: "POST", body: {} });
+    toast(result.ok ? "Ответ за " + result.ms + " мс" : "Через туннель нет ответа", !result.ok);
+  } catch (error) {
+    toast(error.message, true);
+  } finally {
+    $("ping").disabled = false;
+  }
+});
+
+$("tunnel-toggle").addEventListener("click", async () => {
+  const direct = $("pill").classList.contains("direct");
+  if (!direct && !window.confirm("Выключить VPN? Устройства продолжат выходить в интернет через роутер.")) return;
+  const control = $("tunnel-toggle");
+  control.disabled = true;
+  try {
+    await api(direct ? "/api/tunnel/enable" : "/api/tunnel/disable", { method: "POST", body: {} });
+    cardSig = "";
+    toast(direct ? "VPN включён" : "VPN выключен. Интернет идёт через роутер");
+    await tick();
+  } catch (error) {
+    toast(error.message, true);
+  } finally {
+    control.disabled = false;
+  }
+});
+
+cards.addEventListener("click", async (event) => {
+  const target = event.target.closest("button");
+  if (!target || applyingId) return;
+  const card = target.closest(".card");
+  const id = card.dataset.id;
+  const act = target.dataset.act;
+  if (act === "preview") {
+    const existing = card.querySelector("pre");
+    if (existing) {
+      existing.remove();
+      target.querySelector(".button-label").textContent = "Показать";
+      return;
+    }
+    target.disabled = true;
+    try {
+      const detail = await api("/api/configs/" + id);
+      const pre = document.createElement("pre");
+      pre.className = "preview";
+      pre.textContent = detail.preview || "";
+      card.insertBefore(pre, card.querySelector(".card-actions"));
+      target.querySelector(".button-label").textContent = "Скрыть";
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      target.disabled = false;
+    }
+    return;
+  }
+  if (act === "rename") {
+    renameId = id;
+    $("name-error").textContent = "";
+    $("name-input").value = card.querySelector("h3").textContent;
+    openDialog("name-dialog");
+    $("name-input").focus();
+    return;
+  }
+  if (act === "delete") {
+    deleteId = id;
+    $("ask-title").textContent = "Удалить конфиг?";
+    $("ask-text").textContent = "«" + card.querySelector("h3").textContent + "» пропадёт из списка." + (card.classList.contains("is-active") ? " VPN выключится, устройства перейдут на прямой интернет через роутер." : "");
+    openDialog("ask-dialog");
+    return;
+  }
+  if (act === "activate") {
+    applyingId = id;
+    card.classList.add("is-applying");
+    target.querySelector(".button-label").textContent = "Включаю…";
+    cards.querySelectorAll("button").forEach((el) => { el.disabled = true; });
+    try {
+      const result = await api("/api/configs/" + id + "/activate", { method: "POST", body: {} });
+      toast(result.unchanged ? "Этот конфиг уже включён" : "Туннель переключён");
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      applyingId = "";
+      cardSig = "";
+      tick();
+    }
+  }
+});
+
+$("name-cancel").addEventListener("click", () => closeDialog("name-dialog"));
+$("name-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await api("/api/configs/" + renameId, { method: "PATCH", body: { name: $("name-input").value } });
+    closeDialog("name-dialog");
+    cardSig = "";
+    tick();
+  } catch (error) {
+    $("name-error").textContent = error.message;
+  }
+});
+
+$("ask-cancel").addEventListener("click", () => closeDialog("ask-dialog"));
+$("ask-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await api("/api/configs/" + deleteId, { method: "DELETE" });
+    closeDialog("ask-dialog");
+    cardSig = "";
+    toast("Конфиг удалён");
+    tick();
+  } catch (error) {
+    toast(error.message, true);
+  }
+});
+
+let wifiDirty = false;
+
+function selectTab(name) {
+  document.querySelectorAll("[data-tab]").forEach((el) => {
+    el.setAttribute("aria-selected", el.dataset.tab === name ? "true" : "false");
+  });
+  $("view-home").classList.toggle("hidden", name !== "home");
+  $("view-net").classList.toggle("hidden", name !== "net");
+  $("view-access").classList.toggle("hidden", name !== "access");
+  if (name === "net") loadWifi();
+  if (name !== "access") {
+    $("password-form").reset();
+    $("password-error").textContent = "";
+  }
+  const hash = name === "net" ? "#net" : name === "access" ? "#access" : "";
+  if (location.hash !== hash) {
+    history.replaceState(null, "", hash || location.pathname);
+  }
+}
+
+async function loadWifi() {
+  try {
+    const data = await api("/api/wifi");
+    if (document.activeElement !== $("ssid")) $("ssid").value = data.ssid || "";
+    if (!wifiDirty && document.activeElement !== $("wifi-pass")) {
+      $("wifi-pass").value = data.password || "";
+    }
+  } catch (error) {
+    if (error.status === 401) showLogin();
+    else $("wifi-error").textContent = error.message;
+  }
+}
+
+document.querySelectorAll("[data-tab]").forEach((el) => {
+  el.addEventListener("click", () => selectTab(el.dataset.tab));
+});
+
+$("ssid").addEventListener("input", () => { wifiDirty = true; });
+$("wifi-pass").addEventListener("input", () => { wifiDirty = true; });
+$("wifi-show").addEventListener("click", () => {
+  const input = $("wifi-pass");
+  const shown = input.type === "text";
+  input.type = shown ? "password" : "text";
+  $("wifi-show").textContent = shown ? "Показать" : "Скрыть";
+});
+$("wifi-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("wifi-error").textContent = "";
+  const button = $("wifi-save");
+  button.disabled = true;
+  button.querySelector(".button-label").textContent = "Перезапускаю Wi-Fi…";
+  try {
+    const result = await api("/api/wifi", {
+      method: "POST",
+      body: { ssid: $("ssid").value, password: $("wifi-pass").value },
+    });
+    wifiDirty = false;
+    toast(result.unchanged ? "Имя и пароль уже такие" : "Сеть обновлена. Телефоны зайдут заново");
+  } catch (error) {
+    $("wifi-error").textContent = error.message;
+  } finally {
+    button.disabled = false;
+    button.querySelector(".button-label").textContent = "Сохранить";
+  }
+});
+
+$("password-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const error = $("password-error");
+  error.textContent = "";
+  const current = $("current-password").value;
+  const next = $("new-password").value;
+  const confirmation = $("confirm-password").value;
+  if (next !== confirmation) {
+    error.textContent = "Новые пароли не совпадают";
+    return;
+  }
+  const button = $("password-save");
+  button.disabled = true;
+  button.querySelector(".button-label").textContent = "Сохраняю…";
+  try {
+    await api("/api/password", {
+      method: "POST",
+      body: {
+        current_password: current,
+        new_password: next,
+        confirm_password: confirmation,
+      },
+    });
+    $("password-form").reset();
+    showLogin();
+    toast("Пароль изменён. Войдите заново");
+  } catch (failure) {
+    error.textContent = failure.message;
+  } finally {
+    button.disabled = false;
+    button.querySelector(".button-label").textContent = "Сменить пароль";
+  }
+});
+
+function shortTrouble(message) {
+  const text = String(message || "").replace(/\s+/g, " ").trim();
+  if (!text || text.length > 90 || /apt-get|Unpacking|Setting up|Get:|Hit:|Upgrade:/.test(text)) {
+    return "Не выполнилось";
+  }
+  return text;
+}
+
+function packageBuild(version) {
+  if (!version || version === "(none)") return "—";
+  const build = version.match(/~(20\d{2})(\d{2})(\d{2})\d{0,4}(?:\+|~|$)/);
+  return build ? `${build[1]}.${build[2]}.${build[3]}` : version.split("~")[0];
+}
+
+function paintAmnezia(info) {
+  const packages = info.packages || [];
+  const updates = packages.filter((item) => item.update);
+  const selected = updates.find((item) => item.name === "amneziawg") || updates[0]
+    || packages.find((item) => item.name === "amneziawg") || packages[0];
+  const names = {
+    amneziawg: "Пакет AmneziaWG",
+    "amneziawg-tools": "Инструменты AmneziaWG",
+    "amneziawg-dkms": "Модуль AmneziaWG",
+  };
+  const component = selected ? (names[selected.name] || selected.name) : "Пакеты AmneziaWG";
+  const report = info.report || null;
+  const hasUpdate = updates.length > 0;
+  const failed = Boolean(report && report.ok === false);
+  $("awg-badge").hidden = !hasUpdate;
+  $("awg-menu").classList.toggle("has-update", hasUpdate);
+  let caption = "Версии не проверены";
+  let sub = component;
+  let action = "Проверить";
+  if (hasUpdate) {
+    caption = "Доступно обновление";
+    if (updates.length > 1) sub += ` и ещё ${updates.length - 1}`;
+    action = "Обновить";
+  } else if (failed) {
+    caption = "Обновление не удалось";
+    action = "Повторить";
+  } else if (info.checked) {
+    caption = "Обновлений нет";
+  }
+  $("awg-state").textContent = caption;
+  $("awg-note").textContent = sub;
+  for (const [id, version] of [
+    ["awg-installed", selected && selected.installed],
+    ["awg-available", selected && selected.candidate],
+  ]) {
+    const el = $(id);
+    el.textContent = packageBuild(version);
+    el.title = version && version !== "(none)" ? version : "";
+  }
+  $("awg-act").textContent = action;
+  $("awg-act").setAttribute("aria-label", action + " AmneziaWG");
+}
+
+function setAmneziaBusy(on) {
+  $("awg-act").disabled = on;
+  $("awg-glyph").classList.toggle("is-busy", on);
+  if (on) $("awg-act").textContent = "Подождите";
+}
+
+async function loadAmnezia() {
+  try {
+    paintAmnezia(await api("/api/amnezia"));
+  } catch (error) {
+    $("awg-state").textContent = "Не удалось проверить AmneziaWG";
+    $("awg-note").textContent = "Попробуйте ещё раз";
+    $("awg-act").textContent = "Повторить";
+    $("awg-error").hidden = false;
+    $("awg-error").textContent = shortTrouble(error.message);
+  }
+}
+
+$("awg-act").addEventListener("click", async () => {
+  const hasUpdate = !$("awg-badge").hidden;
+  if (hasUpdate) {
+    const agreed = window.confirm("Поставить новую сборку AmneziaWG? Файл туннеля не изменится. Если обновится модуль ядра, связь ненадолго пропадёт.");
+    if (!agreed) return;
+  }
+  setAmneziaBusy(true);
+  $("awg-error").hidden = true;
+  $("awg-error").textContent = "";
+  try {
+    if (hasUpdate) {
+      const result = await api("/api/amnezia/upgrade", { method: "POST", body: {} });
+      paintAmnezia(result);
+      toast(result.unchanged ? "Уже стоит последняя сборка" : "AmneziaWG обновлён");
+      tick();
+    } else {
+      paintAmnezia(await api("/api/amnezia/check", { method: "POST", body: {} }));
+      toast("Список пакетов Amnezia сверен");
+    }
+  } catch (error) {
+    $("awg-state").textContent = "Не удалось выполнить действие";
+    $("awg-note").textContent = "Попробуйте ещё раз";
+    $("awg-act").textContent = "Повторить";
+    $("awg-error").hidden = false;
+    $("awg-error").textContent = shortTrouble(error.message);
+  } finally {
+    setAmneziaBusy(false);
+  }
+});
+
+async function boot() {
+  document.body.classList.remove("booting");
+  try {
+    await api("/api/session");
+    showDash();
+    startPoll();
+    loadAmnezia();
+    if (location.hash === "#net") selectTab("net");
+    if (location.hash === "#access") selectTab("access");
+  } catch (_error) {
+    showLogin();
+  }
+}
+
+boot();

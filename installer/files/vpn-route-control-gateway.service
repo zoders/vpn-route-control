@@ -1,0 +1,16 @@
+[Unit]
+Description=VPN Route Control access point and gateway
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=/usr/local/sbin/vpn-route-control-address.sh
+ExecStart=/usr/local/sbin/vpn-route-control-start.sh
+ExecStop=/bin/sh -c 'systemctl stop dnsmasq.service hostapd.service awg-quick@awg0.service'
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target
