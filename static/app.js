@@ -8,6 +8,9 @@ let applyingId = "";
 let renameId = "";
 let deleteId = "";
 let pollTimer = 0;
+let splitState = null;
+let splitBusy = false;
+let splitTunnelMode = "vpn";
 
 function toast(text, bad) {
   const el = $("toast");
@@ -148,6 +151,8 @@ function setText(id, value, tone) {
 }
 
 function paintStatus(status) {
+  splitTunnelMode = status.mode || "vpn";
+  if (splitState && !splitBusy) paintSplit(splitState);
   const direct = status.mode === "direct";
   const pill = $("pill");
   pill.classList.toggle("ok", !direct && !!status.online);
@@ -280,6 +285,61 @@ async function tick() {
   }
 }
 
+function paintSplit(state) {
+  splitState = state;
+  const count = state.prefix_count || 0;
+  const active = state.enabled && splitTunnelMode === "vpn";
+  const label = state.enabled ? (active ? "Включено" : "Ожидает VPN") : "Выключено";
+  setText("split-status", label);
+  $("split-status").classList.toggle("is-active", active);
+  setText("split-info", state.route_mode === "bypass"
+    ? "Адреса из списка идут напрямую через роутер. Остальные — через VPN."
+    : "Адреса из списка идут через VPN. Остальные — напрямую через роутер.");
+  if (!splitBusy) $("split-mode").value = state.route_mode || "vpn_only";
+  $("split-toggle").textContent = state.enabled ? "Выключить" : "Включить";
+  $("split-toggle").disabled = splitBusy || !count;
+  $("split-refresh").disabled = splitBusy;
+  $("split-mode").disabled = splitBusy;
+  $("split-card")?.classList.toggle("is-busy", splitBusy);
+  const source = state.source === "iplist.opencck.org" ? "iplist.opencck.org" : state.source === "file" ? "импортированный JSON" : "";
+  const date = state.updated_at ? new Date(state.updated_at).toLocaleDateString("ru-RU") : "";
+  setText("split-meta", count
+    ? [count.toLocaleString("ru-RU") + " подсетей", source, date].filter(Boolean).join(" · ")
+    : "Список пока не загружен");
+}
+
+async function loadSplit() {
+  try {
+    paintSplit(await api("/api/split"));
+  } catch (error) {
+    if (error.status === 401) showLogin();
+    else { $("split-error").hidden = false; setText("split-error", error.message); }
+  }
+}
+
+async function splitAction(path, body, busyLabel) {
+  splitBusy = true;
+  $("split-card")?.classList.add("is-busy");
+  $("split-toggle").disabled = true;
+  $("split-refresh").disabled = true;
+  $("split-mode").disabled = true;
+  $("split-error").hidden = true;
+  if (busyLabel) setText("split-status", busyLabel);
+  try {
+    const result = await api(path, { method: "POST", body: body || {} });
+    splitState = result;
+    return result;
+  } catch (error) {
+    $("split-error").hidden = false;
+    setText("split-error", error.message);
+    await loadSplit();
+    return null;
+  } finally {
+    splitBusy = false;
+    if (splitState) paintSplit(splitState);
+  }
+}
+
 function startPoll() {
   clearInterval(pollTimer);
   tick();
@@ -305,6 +365,7 @@ $("login-form").addEventListener("submit", async (event) => {
     showDash();
     cardSig = "";
     startPoll();
+    loadSplit();
   } catch (error) {
     $("login-error").textContent = error.message;
     $("login-form").classList.remove("shake");
@@ -365,10 +426,43 @@ $("tunnel-toggle").addEventListener("click", async () => {
     cardSig = "";
     toast(direct ? "VPN включён" : "VPN выключен. Интернет идёт через роутер");
     await tick();
+    await loadSplit();
   } catch (error) {
     toast(error.message, true);
   } finally {
     control.disabled = false;
+  }
+});
+
+$("split-toggle").addEventListener("click", async () => {
+  if (!splitState || splitBusy) return;
+  const next = !splitState.enabled;
+  const result = await splitAction("/api/split/settings", { enabled: next }, "Применяю маршруты…");
+  if (result) toast(next ? "Раздельное туннелирование включено" : "Раздельное туннелирование выключено");
+});
+
+$("split-mode").addEventListener("change", async (event) => {
+  const result = await splitAction("/api/split/settings", { route_mode: event.target.value }, "Меняю маршрут…");
+  if (result) toast("Маршрут обновлён");
+});
+
+$("split-refresh").addEventListener("click", async () => {
+  const result = await splitAction("/api/split/refresh", {}, "Загружаю список…");
+  if (result) toast("Список адресов обновлён");
+});
+
+$("split-file").addEventListener("change", async (event) => {
+  const file = event.target.files && event.target.files[0];
+  if (!file) return;
+  try {
+    if (file.size > 2_000_000) throw new Error("JSON-файл слишком большой");
+    const result = await splitAction("/api/split/import", { content: await file.text() }, "Импортирую список…");
+    if (result) toast("Список адресов импортирован");
+  } catch (error) {
+    $("split-error").hidden = false;
+    setText("split-error", error.message);
+  } finally {
+    event.target.value = "";
   }
 });
 
@@ -672,6 +766,7 @@ async function boot() {
     showDash();
     startPoll();
     loadAmnezia();
+    loadSplit();
     if (location.hash === "#net") selectTab("net");
     if (location.hash === "#access") selectTab("access");
   } catch (_error) {

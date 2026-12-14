@@ -32,11 +32,12 @@ class RulesTest(unittest.TestCase):
                 .replace("/var/lib/vpn-route-control/tunnel-mode", str(mode_file))
                 .replace("/run/vpn-route-control.endpoint", str(state))
                 .replace("/usr/local/sbin/vpn-route-control-endpoint.sh", str(endpoint))
+                .replace("python3 /usr/local/sbin/split_routing.py", "split-helper")
             )
             calls = root / "calls"
             bindir = root / "bin"
             bindir.mkdir()
-            for name in ("sysctl", "ip", "nft"):
+            for name in ("sysctl", "ip", "split-helper"):
                 path = bindir / name
                 path.write_text(
                     "#!/bin/sh\n"
@@ -54,16 +55,13 @@ class RulesTest(unittest.TestCase):
 
     def test_direct_mode_without_vpn_config(self):
         calls, state = self.run_rules("direct")
-        self.assertIn('oifname eth0 masquerade', calls)
-        self.assertIn('oifname != eth0 drop', calls)
-        self.assertNotIn('awg0 masquerade', calls)
+        self.assertIn('split-helper --table vrc-ap --mode direct', calls)
         self.assertEqual(state, "")
 
     def test_vpn_mode_with_endpoint_bypass(self):
         calls, state = self.run_rules("vpn")
         self.assertIn('route replace 203.0.113.10/32 via 192.0.2.1 dev eth0', calls)
-        self.assertIn('oifname awg0 masquerade', calls)
-        self.assertIn('oifname != awg0 drop', calls)
+        self.assertIn('split-helper --table vrc-ap --mode vpn', calls)
         self.assertEqual(state.strip(), '203.0.113.10')
 
 

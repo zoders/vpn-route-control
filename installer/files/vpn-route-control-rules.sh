@@ -14,7 +14,10 @@ if [ "$MODE" = direct ]; then
     fi
     rm -f "$STATE"
   fi
-  OUT_IF=$WAN_IF
+  python3 /usr/local/sbin/split_routing.py --table vrc-ap --mode direct \
+    --state /var/lib/vpn-route-control/split.json --ap-if "$AP_IF" \
+    --wan-if "$WAN_IF" --vpn-if "$VPN_IF" --ap-net "$AP_NET"
+  exit 0
 else
   endpoint=$(/usr/local/sbin/vpn-route-control-endpoint.sh)
   gateway=$(ip -4 route show default dev "$WAN_IF" | awk 'NR == 1 { for (i=1;i<=NF;i++) if ($i=="via") { print $(i+1); exit } }')
@@ -30,15 +33,8 @@ else
   ip rule del pref 100 to "$endpoint" lookup main 2>/dev/null || true
   ip rule add pref 100 to "$endpoint" lookup main
   printf '%s\n' "$endpoint" > "$STATE"
-  OUT_IF=$VPN_IF
 fi
 
-nft delete table ip vrc-ap 2>/dev/null || true
-nft add table ip vrc-ap
-nft 'add chain ip vrc-ap forward { type filter hook forward priority 0; policy accept; }'
-nft add rule ip vrc-ap forward iifname "$AP_IF" oifname "$OUT_IF" accept
-nft add rule ip vrc-ap forward iifname "$OUT_IF" oifname "$AP_IF" ct state related,established accept
-nft add rule ip vrc-ap forward iifname "$AP_IF" oifname "$AP_IF" accept
-nft add rule ip vrc-ap forward iifname "$AP_IF" oifname != "$OUT_IF" drop
-nft 'add chain ip vrc-ap postrouting { type nat hook postrouting priority 100; policy accept; }'
-nft add rule ip vrc-ap postrouting ip saddr "$AP_NET" oifname "$OUT_IF" masquerade
+python3 /usr/local/sbin/split_routing.py --table vrc-ap --mode vpn \
+  --state /var/lib/vpn-route-control/split.json --ap-if "$AP_IF" \
+  --wan-if "$WAN_IF" --vpn-if "$VPN_IF" --ap-net "$AP_NET"

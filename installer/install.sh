@@ -188,6 +188,7 @@ command -v awg >/dev/null && command -v awg-quick >/dev/null || die "AmneziaWG t
 install -d -m 700 /etc/vpn-route-control /var/lib/vpn-route-control /var/lib/vpn-route-control/configs
 install -d -m 755 /usr/local/share/vpn-route-control /etc/amnezia/amneziawg
 install -m 755 "$HERE/files/panel.py" /usr/local/sbin/vpn-route-control-panel.py
+install -m 644 "$HERE/files/split_routing.py" /usr/local/sbin/split_routing.py
 for name in endpoint rules start health address; do
   install -m 755 "$HERE/files/vpn-route-control-${name}.sh" "/usr/local/sbin/vpn-route-control-${name}.sh"
 done

@@ -24,6 +24,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+from installer.files import split_routing
+
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
 DATA = ROOT / "data"
@@ -33,6 +35,7 @@ ACTIVE = DATA / "active"
 WIFI = DATA / "wifi.json"
 RUNTIME_PATH = DATA / "runtime.json"
 AUTH_PATH = DATA / "panel-auth.json"
+SPLIT_PATH = DATA / "split.json"
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("VPN_ROUTE_CONTROL_PORT", "8787"))
@@ -688,6 +691,41 @@ def resume_tunnel():
     return activate(selected)
 
 
+def split_summary():
+    return split_routing.summarize(split_routing.load_state(SPLIT_PATH), RUNTIME.get("mode", "vpn"))
+
+
+def update_split(changes):
+    with LOCK:
+        state = split_routing.load_state(SPLIT_PATH)
+        updated = dict(state)
+        updated.update(changes)
+        if updated["route_mode"] not in ("vpn_only", "bypass"):
+            raise ClientError(400, "Неизвестный режим маршрутизации")
+        if not isinstance(updated["enabled"], bool):
+            raise ClientError(400, "Некорректное состояние переключателя")
+        if updated["enabled"] and not updated["prefixes"]:
+            raise ClientError(409, "Сначала загрузите список адресов")
+        split_routing.save_state(SPLIT_PATH, updated)
+        return split_summary()
+
+
+def import_split(content, source="file"):
+    try:
+        parsed = split_routing.parse_list(content, source)
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise ClientError(400, str(exc)) from exc
+    return update_split(parsed)
+
+
+def refresh_split():
+    try:
+        parsed = split_routing.fetch_source()
+    except Exception as exc:
+        raise ClientError(502, "Не удалось скачать список с iplist.opencck.org") from exc
+    return update_split(parsed)
+
+
 def save_runtime():
     atomic_write(RUNTIME_PATH, json.dumps(RUNTIME, indent=2) + "\n")
 
@@ -902,6 +940,20 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/tunnel/enable" and method == "POST":
             self.send_json(200, resume_tunnel())
+            return
+        if path == "/api/split" and method == "GET":
+            self.send_json(200, split_summary())
+            return
+        if path == "/api/split/settings" and method == "POST":
+            body = self.read_json(8192)
+            self.send_json(200, update_split({key: body[key] for key in ("enabled", "route_mode") if key in body}))
+            return
+        if path == "/api/split/import" and method == "POST":
+            body = self.read_json(2_500_000)
+            self.send_json(200, import_split(body.get("content"), "file"))
+            return
+        if path == "/api/split/refresh" and method == "POST":
+            self.send_json(200, refresh_split())
             return
         if path == "/api/amnezia" and method == "GET":
             self.send_json(200, amnezia_status())

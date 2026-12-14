@@ -18,9 +18,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+sys.path.insert(0, str(Path(__file__).parent))
+import split_routing
+
 CONF_PATH = os.environ.get("VRC_PANEL_CONF", "/etc/vpn-route-control/panel.conf")
 LOCK_PATH = "/run/vpn-route-control.lock"
 MODE_PATH = Path("/var/lib/vpn-route-control/tunnel-mode")
+SPLIT_PATH = Path("/var/lib/vpn-route-control/split.json")
 ID_RE = re.compile(r"^[a-f0-9]{8}$")
 SECRET_KEYS = {"privatekey", "presharedkey", "password"}
 SESSIONS = {}
@@ -611,6 +615,63 @@ def resume_tunnel():
     if not selected:
         raise ClientError(409, "Сначала включите конфиг из библиотеки")
     return activate(selected)
+
+
+def split_summary():
+    try:
+        return split_routing.summarize(split_routing.load_state(SPLIT_PATH), tunnel_mode())
+    except ValueError as exc:
+        raise ClientError(500, str(exc)) from exc
+
+
+def update_split(changes):
+    fd = hold_lock()
+    try:
+        previous = split_routing.load_state(SPLIT_PATH)
+        updated = dict(previous)
+        updated.update(changes)
+        if updated["route_mode"] not in ("vpn_only", "bypass"):
+            raise ClientError(400, "Неизвестный режим маршрутизации")
+        if not isinstance(updated["enabled"], bool):
+            raise ClientError(400, "Некорректное состояние переключателя")
+        if updated["enabled"] and not updated["prefixes"]:
+            raise ClientError(409, "Сначала загрузите список адресов")
+        if updated == previous:
+            return split_routing.summarize(updated, tunnel_mode())
+        split_routing.save_state(SPLIT_PATH, updated)
+        if tunnel_mode() == "vpn":
+            try:
+                run_cmd(["/usr/local/sbin/vpn-route-control-rules.sh"], 45)
+            except Exception as exc:
+                split_routing.save_state(SPLIT_PATH, previous)
+                try:
+                    run_cmd(["/usr/local/sbin/vpn-route-control-rules.sh"], 45)
+                except Exception as rollback_exc:
+                    log("split routing rollback failed: " + scrub(str(rollback_exc)))
+                    raise ClientError(500, "Не удалось вернуть прежние правила маршрутизации") from rollback_exc
+                raise ClientError(502, "Не удалось применить список, прежний режим восстановлен") from exc
+        return split_routing.summarize(updated, tunnel_mode())
+    except ValueError as exc:
+        raise ClientError(400, str(exc)) from exc
+    finally:
+        release_lock(fd)
+
+
+def import_split(content, source="file"):
+    try:
+        parsed = split_routing.parse_list(content, source)
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise ClientError(400, str(exc)) from exc
+    return update_split(parsed)
+
+
+def refresh_split():
+    try:
+        parsed = split_routing.fetch_source()
+    except Exception as exc:
+        log("split list download failed: " + scrub(str(exc)))
+        raise ClientError(502, "Не удалось скачать список с iplist.opencck.org") from exc
+    return update_split(parsed)
 
 
 def hold_lock():
@@ -1399,6 +1460,24 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/tunnel/enable" and method == "POST":
             self.send_json(200, resume_tunnel())
+            return
+        if path == "/api/split" and method == "GET":
+            self.send_json(200, split_summary())
+            return
+        if path == "/api/split/settings" and method == "POST":
+            body = self.read_json(8192)
+            changes = {}
+            for key in ("enabled", "route_mode"):
+                if key in body:
+                    changes[key] = body[key]
+            self.send_json(200, update_split(changes))
+            return
+        if path == "/api/split/import" and method == "POST":
+            body = self.read_json(2_500_000)
+            self.send_json(200, import_split(body.get("content"), "file"))
+            return
+        if path == "/api/split/refresh" and method == "POST":
+            self.send_json(200, refresh_split())
             return
         if path == "/api/amnezia" and method == "GET":
             self.send_json(200, amnezia_status())

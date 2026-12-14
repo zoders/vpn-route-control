@@ -117,7 +117,7 @@ body.booting #dash { visibility: hidden; }
 
 .field { display: flex; flex-direction: column; gap: 8px; margin-top: 22px; }
 .field > span:first-child { color: var(--muted); font-size: 13px; }
-input, textarea {
+input, textarea, select {
   width: 100%;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(4, 8, 14, 0.38);
@@ -135,7 +135,7 @@ textarea {
   line-height: 1.45;
   letter-spacing: 0;
 }
-input:focus, textarea:focus {
+input:focus, textarea:focus, select:focus {
   border-color: rgba(255, 255, 255, 0.48);
   background: rgba(4, 8, 14, 0.52);
 }
@@ -221,6 +221,24 @@ input:focus, textarea:focus {
   padding: 18px;
   border-radius: 22px;
 }
+.split-card { width: 100%; }
+.split-heading { display: flex; align-items: center; gap: 12px; }
+.split-heading h2 { margin-top: 3px; font-size: 22px; }
+.split-glyph { display: grid; place-items: center; width: 38px; height: 38px; flex: none; border-radius: 12px; color: #b9d5ff; background: rgba(157, 199, 255, 0.12); box-shadow: inset 0 0 0 1px rgba(157, 199, 255, 0.14); }
+.split-glyph .icon { width: 21px; height: 21px; }
+.split-status { margin-top: 14px; font-size: 17px; font-weight: 650; }
+.split-status.is-active { color: var(--good); }
+.split-info, .split-meta, .split-source { color: var(--muted); font-size: 13px; line-height: 1.4; }
+.split-info { margin-top: 5px; }
+.split-field { margin-top: 16px; }
+.split-field select { appearance: none; padding-right: 36px; cursor: pointer; }
+#split-toggle { margin-top: 14px; }
+.split-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.split-actions .pill { min-height: 40px; font-size: 13px; }
+.split-file-label { cursor: pointer; }
+.split-card.is-busy .split-file-label { opacity: 0.45; pointer-events: none; }
+.split-meta { margin-top: 14px; }
+.split-source { display: inline-block; margin-top: 5px; text-decoration: underline; text-underline-offset: 3px; }
 .awg-notice.has-update {
   box-shadow: inset 0 0 0 1px rgba(243, 209, 154, 0.28), var(--shadow);
 }

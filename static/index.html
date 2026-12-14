@@ -27,6 +27,7 @@
   <symbol id="icon-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
   <symbol id="icon-update" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9ZM10 21h4"/></symbol>
   <symbol id="icon-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="icon-route" viewBox="0 0 24 24"><path d="M12 21v-8m0 0L6 7m6 6 6-6M4 5h4v4H4zM16 5h4v4h-4z"/></symbol>
 </svg>
 
 <div id="login" class="stage center">
@@ -111,6 +112,33 @@
       <p class="form-error" id="awg-error" role="alert" hidden></p>
       <button class="pill ghost awg-hit" id="awg-act" type="button" aria-label="Проверить обновления AmneziaWG">Проверить</button>
     </aside>
+    <section class="glass lens panel split-card" id="split-card" aria-labelledby="split-title">
+      <div class="split-heading">
+        <span class="split-glyph" aria-hidden="true"><svg class="icon"><use href="#icon-route"/></svg></span>
+        <div>
+          <p class="eyebrow">AmneziaWG · маршруты</p>
+          <h2 id="split-title">Раздельное туннелирование</h2>
+        </div>
+      </div>
+      <p class="split-status" id="split-status">Загружаю состояние</p>
+      <p class="split-info" id="split-info">Список адресов применяется к устройствам в Wi-Fi сети.</p>
+      <label class="field split-field" for="split-mode">
+        <span>Адреса из списка</span>
+        <select id="split-mode">
+          <option value="vpn_only">Через VPN, остальные напрямую</option>
+          <option value="bypass">Напрямую, остальные через VPN</option>
+        </select>
+      </label>
+      <button class="pill solid wide-btn" id="split-toggle" type="button" disabled>Включить</button>
+      <div class="split-actions">
+        <button class="pill ghost" id="split-refresh" type="button">Загрузить с сайта</button>
+        <label class="pill ghost split-file-label" for="split-file">Импорт JSON</label>
+        <input id="split-file" type="file" accept=".json,application/json" hidden>
+      </div>
+      <p class="split-meta" id="split-meta">Список пока не загружен</p>
+      <a class="split-source" href="https://iplist.opencck.org/ru/" target="_blank" rel="noopener noreferrer">Источник: iplist.opencck.org</a>
+      <p class="form-error" id="split-error" role="alert" hidden></p>
+    </section>
     </div>
     </div>
   </div>
