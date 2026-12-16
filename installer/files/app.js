@@ -4,6 +4,69 @@ const login = $("login");
 const dash = $("dash");
 const cards = $("cards");
 let cardSig = "";
+let libraryPath = "/api/configs";
+let selectedXray = "";
+let routeRevision = "";
+let deleteRevision = "";
+const clientNames = { vpn: "AmneziaWG", xray: "Xray" };
+
+function otherClientActive() {
+  const tabMode = libraryPath === "/api/xray" ? "xray" : "vpn";
+  return splitTunnelMode !== "direct" && splitTunnelMode !== tabMode;
+}
+
+function showSwitching() {
+  routeRevision = "";
+  cardSig = "";
+  $("pill-text").textContent = "Переключение…";
+  $("pill").classList.add("wait");
+  $("tunnel-toggle").disabled = true;
+  $("ping").disabled = true;
+  cards.querySelectorAll("button").forEach(el => { el.disabled = true; });
+}
+
+async function changeRoute(path, id, message, method = "POST", revision = routeRevision) {
+  if (applyingId || !revision) return;
+  applyingId = id;
+  ++pollSequence;
+  showSwitching();
+  try {
+    const result = await api(path, { method, revision });
+    toast(result.unchanged ? "Маршрут уже выбран" : message);
+  } catch (error) {
+    toast(error.message, true);
+  } finally {
+    applyingId = "";
+    await tick();
+  }
+}
+let pollSequence = 0;
+
+function renderProfile(info) {
+  const box = document.createElement("section");
+  box.className = "preview profile";
+  function row(label, value) {
+    const line = document.createElement("div");
+    const title = document.createElement("strong");
+    title.textContent = label;
+    const detail = document.createElement("span");
+    detail.textContent = value;
+    line.append(title, detail);
+    box.append(line);
+  }
+  info.nodes.forEach(node => row(node.tag || "VLESS", [node.endpoint, node.network, node.security].join(" · ")));
+  row("Входы файла", info.inputs.join(", ") || "Нет");
+  row("Выходы", info.outputs.map(o => [o.tag, o.protocol].filter(Boolean).join(" → ")).join(", "));
+  row("DNS", "Серверов в профиле · " + info.dns);
+  row("Маршрутизация", info.strategy);
+  info.rules.slice(0, 100).forEach((rule, index) => {
+    const labels = { network: "Сеть", protocol: "Протокол", domain: "Домены", ip: "IP", port: "Порт", source: "Источник", inboundTag: "Вход" };
+    const conditions = rule.conditions.map(c => labels[c.field] + " · " + c.value);
+    row("Правило " + (index + 1), (conditions.join(" / ") || "Другие условия") + " → " + rule.target);
+  });
+  if (info.rules.length > 100) row("Ещё правил", info.rules.length - 100);
+  return box;
+}
 let applyingId = "";
 let renameId = "";
 let deleteId = "";
@@ -24,11 +87,13 @@ function toast(text, bad) {
 async function api(path, options) {
   const opts = options || {};
   const headers = {};
-  if (opts.body) headers["Content-Type"] = "application/json";
+  if (opts.revision) headers["X-Route-Revision"] = opts.revision;
+  const hasBody = opts.body && Object.keys(opts.body).length > 0;
+  if (hasBody) headers["Content-Type"] = "application/json";
   const res = await fetch(path, {
     method: opts.method || "GET",
     headers,
-    body: opts.body ? JSON.stringify(opts.body) : undefined,
+    body: hasBody ? JSON.stringify(opts.body) : undefined,
     credentials: "same-origin",
   });
   let data = {};
@@ -154,6 +219,10 @@ function paintStatus(status) {
   splitTunnelMode = status.mode || "vpn";
   if (splitState && !splitBusy) paintSplit(splitState);
   const direct = status.mode === "direct";
+  const xray = status.mode === "xray";
+  const xrayTab = libraryPath === "/api/xray";
+  const selected = xrayTab ? selectedXray : status.selected_id;
+  document.querySelectorAll(".vpn-only").forEach(el => { el.hidden = xray; });
   const pill = $("pill");
   pill.classList.toggle("ok", !direct && !!status.online);
   pill.classList.toggle("bad", !direct && !status.online);
@@ -163,16 +232,24 @@ function paintStatus(status) {
   document.querySelector(".live").classList.toggle("is-direct", direct);
   if (direct) {
     $("pill-text").textContent = "Без VPN";
+  } else if (xray) {
+    $("pill-text").textContent = status.online ? "Xray запущен" : "Xray недоступен";
   } else if (status.online) {
-    $("pill-text").textContent = "Связь есть";
+    $("pill-text").textContent = "AmneziaWG · связь есть";
   } else {
     $("pill-text").textContent = "Нет связи";
   }
   setText("live-name", direct ? "Прямое подключение" : (status.active_name || "Конфиг не выбран"));
   setText("live-endpoint", direct ? "Устройства выходят в интернет через роутер" : (status.endpoint || "сервер не виден"));
   $("ping").hidden = direct;
-  $("tunnel-toggle").textContent = direct ? (status.selected_id ? "Включить VPN" : "Добавьте и включите конфиг") : "Выключить VPN";
-  $("tunnel-toggle").disabled = direct && !status.selected_id;
+  $("ping").disabled = false;
+  $("tunnel-toggle").hidden = otherClientActive();
+  $("client-note").hidden = !otherClientActive();
+  $("client-note").textContent = otherClientActive()
+    ? "Сейчас работает " + clientNames[status.mode] + ". При переключении он отключится. Если соединение не установится, шлюз попробует вернуть прежний маршрут."
+    : "";
+  $("tunnel-toggle").textContent = direct ? (selected ? (xrayTab ? "Включить Xray" : "Включить AmneziaWG") : "Добавьте и включите конфиг") : "Выключить " + clientNames[status.mode];
+  $("tunnel-toggle").disabled = !!applyingId || (direct && !selected);
   setText("st-hs", fmtAge(status.handshake_age), status.online ? "ok" : "bad");
   setText("st-temp", status.temp_c == null ? "—" : status.temp_c + "°");
   setText("st-rx", fmtBytes(status.rx));
@@ -206,6 +283,7 @@ function button(label, act, className) {
 
 function paintCards(payload) {
   const signature = JSON.stringify({
+    mode: splitTunnelMode,
     drift: payload.drift,
     selected_id: payload.selected_id,
     items: (payload.items || []).map((item) => [
@@ -254,9 +332,22 @@ function paintCards(payload) {
     const address = document.createElement("p");
     address.className = "addr";
     address.textContent = item.address || "";
+    if (item.counts) {
+      const [nodes, outputs, rules, dns] = item.counts;
+      const metrics = document.createElement("div");
+      metrics.className = "profile-counts";
+      for (const [label, count] of [["Серверы", nodes], ["Выходы", outputs], ["Правила", rules], ["DNS", dns]]) {
+        const cell = document.createElement("span");
+        const number = document.createElement("b");
+        number.textContent = count;
+        cell.append(number, label);
+        metrics.append(cell);
+      }
+      address.append(metrics);
+    }
     const actions = document.createElement("div");
     actions.className = "card-actions";
-    if (!item.active) actions.appendChild(button(applyingId === item.id ? "Включаю…" : "Включить", "activate", "pill solid"));
+    if (!item.active) actions.appendChild(button(otherClientActive() ? "Переключиться" : "Включить", "activate", "pill solid"));
     actions.appendChild(button("Показать", "preview", "pill ghost"));
     actions.appendChild(button("Имя", "rename", "textbtn"));
     actions.appendChild(button("Удалить", "delete", "textbtn"));
@@ -277,7 +368,18 @@ function paintCards(payload) {
 
 async function tick() {
   try {
-    const [status, configs] = await Promise.all([api("/api/status"), api("/api/configs")]);
+    if (applyingId) return;
+    const sequence = ++pollSequence;
+    const status = await api("/api/status");
+    if (sequence !== pollSequence) return;
+    if (status.switching) {
+      showSwitching();
+      return;
+    }
+    const configs = await api(libraryPath);
+    if (sequence !== pollSequence) return;
+    if (libraryPath === "/api/xray") selectedXray = configs.selected_id;
+    routeRevision = status.revision;
     paintStatus(status);
     paintCards(configs);
   } catch (error) {
@@ -363,6 +465,7 @@ $("login-form").addEventListener("submit", async (event) => {
     await api("/api/login", { method: "POST", body: { password: $("password").value } });
     $("password").value = "";
     showDash();
+    if (location.hash === "#xray") selectTab("xray");
     cardSig = "";
     startPoll();
     loadSplit();
@@ -379,7 +482,26 @@ $("logout").addEventListener("click", async () => {
   showLogin();
 });
 
+$("import-file").addEventListener("change", async () => {
+  const file = $("import-file").files[0];
+  if (!file) return;
+  $("add-text").value = "";
+  if (file.size > 3500000) {
+    $("add-error").textContent = "Файл больше 3,5 МБ";
+    return;
+  }
+  $("add-error").textContent = "";
+  $("add-text").value = await file.text();
+});
+
+$("add-dialog").addEventListener("close", () => $("add-form").reset());
 $("add-open").addEventListener("click", () => {
+  const xray = libraryPath === "/api/xray";
+  $("import-file-field").hidden = !xray;
+  $("import-note").textContent = xray
+    ? "Загрузите JSON Xray или вставьте ссылку VLESS. Шлюз заменит локальные входы профиля на входы для Wi-Fi."
+    : "Вставьте файл целиком, как его отдала Amnezia. Ключи останутся только здесь.";
+  $("add-text").placeholder = xray ? "vless://… или JSON" : "[Interface]";
   $("add-error").textContent = "";
   openDialog("add-dialog");
   $("add-name").focus();
@@ -389,7 +511,7 @@ $("add-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   $("add-error").textContent = "";
   try {
-    await api("/api/configs", {
+    await api(libraryPath, {
       method: "POST",
       body: { name: $("add-name").value, text: $("add-text").value },
     });
@@ -417,21 +539,12 @@ $("ping").addEventListener("click", async () => {
 });
 
 $("tunnel-toggle").addEventListener("click", async () => {
-  const direct = $("pill").classList.contains("direct");
-  if (!direct && !window.confirm("Выключить VPN? Устройства продолжат выходить в интернет через роутер.")) return;
-  const control = $("tunnel-toggle");
-  control.disabled = true;
-  try {
-    await api(direct ? "/api/tunnel/enable" : "/api/tunnel/disable", { method: "POST", body: {} });
-    cardSig = "";
-    toast(direct ? "VPN включён" : "VPN выключен. Интернет идёт через роутер");
-    await tick();
-    await loadSplit();
-  } catch (error) {
-    toast(error.message, true);
-  } finally {
-    control.disabled = false;
-  }
+  if (!routeRevision || applyingId || otherClientActive()) return;
+  const direct = splitTunnelMode === "direct";
+  if (!direct && !window.confirm("Выключить " + clientNames[splitTunnelMode] + "? Устройства перейдут на прямое подключение.")) return;
+  const enable = libraryPath === "/api/xray" ? libraryPath + "/" + selectedXray + "/activate" : "/api/tunnel/enable";
+  await changeRoute(direct ? enable : "/api/tunnel/disable", "toggle", direct ? "VPN включён" : "VPN выключен");
+  await loadSplit();
 });
 
 $("split-toggle").addEventListener("click", async () => {
@@ -473,7 +586,7 @@ cards.addEventListener("click", async (event) => {
   const id = card.dataset.id;
   const act = target.dataset.act;
   if (act === "preview") {
-    const existing = card.querySelector("pre");
+    const existing = card.querySelector(".preview");
     if (existing) {
       existing.remove();
       target.querySelector(".button-label").textContent = "Показать";
@@ -481,10 +594,12 @@ cards.addEventListener("click", async (event) => {
     }
     target.disabled = true;
     try {
-      const detail = await api("/api/configs/" + id);
-      const pre = document.createElement("pre");
-      pre.className = "preview";
-      pre.textContent = detail.preview || "";
+      const detail = await api(libraryPath + "/" + id);
+      const pre = detail.details ? renderProfile(detail.details) : document.createElement("pre");
+      if (!detail.details) {
+        pre.className = "preview";
+        pre.textContent = detail.preview || "";
+      }
       card.insertBefore(pre, card.querySelector(".card-actions"));
       target.querySelector(".button-label").textContent = "Скрыть";
     } catch (error) {
@@ -504,26 +619,23 @@ cards.addEventListener("click", async (event) => {
   }
   if (act === "delete") {
     deleteId = id;
+    deleteRevision = routeRevision;
     $("ask-title").textContent = "Удалить конфиг?";
     $("ask-text").textContent = "«" + card.querySelector("h3").textContent + "» пропадёт из списка." + (card.classList.contains("is-active") ? " VPN выключится, устройства перейдут на прямой интернет через роутер." : "");
     openDialog("ask-dialog");
     return;
   }
   if (act === "activate") {
-    applyingId = id;
+    if (!routeRevision) return;
+    if (otherClientActive()) {
+      const current = clientNames[splitTunnelMode];
+      const next = libraryPath === "/api/xray" ? "Xray" : "AmneziaWG";
+      const name = card.querySelector("h3").textContent;
+      if (!window.confirm("Отключить " + current + " и включить " + next + " «" + name + "» для всех устройств Wi-Fi?")) return;
+    }
     card.classList.add("is-applying");
     target.querySelector(".button-label").textContent = "Включаю…";
-    cards.querySelectorAll("button").forEach((el) => { el.disabled = true; });
-    try {
-      const result = await api("/api/configs/" + id + "/activate", { method: "POST", body: {} });
-      toast(result.unchanged ? "Этот конфиг уже включён" : "Туннель переключён");
-    } catch (error) {
-      toast(error.message, true);
-    } finally {
-      applyingId = "";
-      cardSig = "";
-      tick();
-    }
+    await changeRoute(libraryPath + "/" + id + "/activate", id, "Туннель переключён");
   }
 });
 
@@ -531,7 +643,7 @@ $("name-cancel").addEventListener("click", () => closeDialog("name-dialog"));
 $("name-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   try {
-    await api("/api/configs/" + renameId, { method: "PATCH", body: { name: $("name-input").value } });
+    await api(libraryPath + "/" + renameId, { method: "PATCH", body: { name: $("name-input").value } });
     closeDialog("name-dialog");
     cardSig = "";
     tick();
@@ -543,15 +655,8 @@ $("name-form").addEventListener("submit", async (event) => {
 $("ask-cancel").addEventListener("click", () => closeDialog("ask-dialog"));
 $("ask-form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  try {
-    await api("/api/configs/" + deleteId, { method: "DELETE" });
-    closeDialog("ask-dialog");
-    cardSig = "";
-    toast("Конфиг удалён");
-    tick();
-  } catch (error) {
-    toast(error.message, true);
-  }
+  closeDialog("ask-dialog");
+  await changeRoute(libraryPath + "/" + deleteId, deleteId, "Конфиг удалён", "DELETE", deleteRevision);
 });
 
 let wifiDirty = false;
@@ -560,7 +665,20 @@ function selectTab(name) {
   document.querySelectorAll("[data-tab]").forEach((el) => {
     el.setAttribute("aria-selected", el.dataset.tab === name ? "true" : "false");
   });
-  $("view-home").classList.toggle("hidden", name !== "home");
+  const xray = name === "xray";
+  if (xray || name === "home") {
+    routeRevision = "";
+    $("tunnel-toggle").disabled = true;
+    libraryPath = xray ? "/api/xray" : "/api/configs";
+    $("library-title").textContent = xray ? "Xray · VLESS" : "Библиотека";
+    $("awg-menu").hidden = xray;
+    $("split-card").hidden = xray;
+    $("drift").hidden = true;
+    cards.replaceChildren();
+    cardSig = "";
+    tick();
+  }
+  $("view-home").classList.toggle("hidden", name !== "home" && !xray);
   $("view-net").classList.toggle("hidden", name !== "net");
   $("view-access").classList.toggle("hidden", name !== "access");
   if (name === "net") loadWifi();
@@ -568,7 +686,7 @@ function selectTab(name) {
     $("password-form").reset();
     $("password-error").textContent = "";
   }
-  const hash = name === "net" ? "#net" : name === "access" ? "#access" : "";
+  const hash = name === "home" ? "" : "#" + name;
   if (location.hash !== hash) {
     history.replaceState(null, "", hash || location.pathname);
   }
@@ -764,6 +882,7 @@ async function boot() {
   try {
     await api("/api/session");
     showDash();
+    if (location.hash === "#xray") selectTab("xray");
     startPoll();
     loadAmnezia();
     loadSplit();

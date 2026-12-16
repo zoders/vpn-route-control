@@ -4,7 +4,14 @@ set -eu
 exec 9>/run/vpn-route-control.lock
 flock -w 60 9
 
-if [ "$(cat /var/lib/vpn-route-control/tunnel-mode 2>/dev/null || true)" = direct ]; then
+MODE=$(cat /var/lib/vpn-route-control/tunnel-mode 2>/dev/null || true)
+if [ "$MODE" = xray ]; then
+  systemctl stop "awg-quick@${VPN_IF}.service"
+  /usr/local/sbin/vpn-route-control-rules.sh
+  systemctl restart vpn-route-control-xray.service
+  systemctl start hostapd.service dnsmasq.service
+  exit 0
+elif [ "$MODE" = direct ]; then
   systemctl stop "awg-quick@${VPN_IF}.service"
   /usr/local/sbin/vpn-route-control-rules.sh
   systemctl start hostapd.service dnsmasq.service

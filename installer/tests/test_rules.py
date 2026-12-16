@@ -37,7 +37,7 @@ class RulesTest(unittest.TestCase):
             calls = root / "calls"
             bindir = root / "bin"
             bindir.mkdir()
-            for name in ("sysctl", "ip", "split-helper"):
+            for name in ("sysctl", "ip", "split-helper", "systemctl"):
                 path = bindir / name
                 path.write_text(
                     "#!/bin/sh\n"
@@ -56,6 +56,12 @@ class RulesTest(unittest.TestCase):
     def test_direct_mode_without_vpn_config(self):
         calls, state = self.run_rules("direct")
         self.assertIn('split-helper --table vrc-ap --mode direct', calls)
+        self.assertEqual(state, "")
+
+    def test_xray_mode(self):
+        calls, state = self.run_rules("xray")
+        self.assertIn("split-helper --table vrc-ap --mode xray", calls)
+        self.assertNotIn("systemctl stop", calls)
         self.assertEqual(state, "")
 
     def test_vpn_mode_with_endpoint_bypass(self):

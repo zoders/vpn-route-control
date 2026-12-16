@@ -5,7 +5,10 @@ STATE=/run/vpn-route-control.endpoint
 MODE=$(cat /var/lib/vpn-route-control/tunnel-mode 2>/dev/null || true)
 sysctl -w net.ipv4.ip_forward=1 >/dev/null
 
-if [ "$MODE" = direct ]; then
+if [ "$MODE" != xray ]; then
+  systemctl stop vpn-route-control-xray.service
+fi
+if [ "$MODE" = direct ] || [ "$MODE" = xray ]; then
   if [ -f "$STATE" ]; then
     old=$(cat "$STATE")
     if [ -n "$old" ]; then
@@ -14,7 +17,7 @@ if [ "$MODE" = direct ]; then
     fi
     rm -f "$STATE"
   fi
-  python3 /usr/local/sbin/split_routing.py --table vrc-ap --mode direct \
+  python3 /usr/local/sbin/split_routing.py --table vrc-ap --mode "$MODE" \
     --state /var/lib/vpn-route-control/split.json --ap-if "$AP_IF" \
     --wan-if "$WAN_IF" --vpn-if "$VPN_IF" --ap-net "$AP_NET"
   exit 0

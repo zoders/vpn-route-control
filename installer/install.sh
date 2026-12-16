@@ -128,7 +128,7 @@ read_secret 'Panel password (12+ characters)' PANEL_PASSWORD
 info "Installing gateway dependencies. This can take several minutes..."
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y hostapd dnsmasq nftables iproute2 iw curl gnupg dirmngr
+apt-get install -y hostapd dnsmasq nftables iproute2 iw curl gnupg dirmngr unzip ca-certificates
 iw dev "$AP_IF" info >/dev/null 2>&1 || die "$AP_IF is not a wireless interface"
 AP_PHY=$(iw dev "$AP_IF" info | awk '$1=="wiphy" {print "phy"$2; exit}')
 [[ -n $AP_PHY ]] || die "Could not identify the Wi-Fi radio for $AP_IF"
@@ -187,14 +187,7 @@ command -v awg >/dev/null && command -v awg-quick >/dev/null || die "AmneziaWG t
 
 install -d -m 700 /etc/vpn-route-control /var/lib/vpn-route-control /var/lib/vpn-route-control/configs
 install -d -m 755 /usr/local/share/vpn-route-control /etc/amnezia/amneziawg
-install -m 755 "$HERE/files/panel.py" /usr/local/sbin/vpn-route-control-panel.py
-install -m 644 "$HERE/files/split_routing.py" /usr/local/sbin/split_routing.py
-for name in endpoint rules start health address; do
-  install -m 755 "$HERE/files/vpn-route-control-${name}.sh" "/usr/local/sbin/vpn-route-control-${name}.sh"
-done
-for name in index.html app.css app.js; do
-  install -m 644 "$HERE/files/$name" "/usr/local/share/vpn-route-control/$name"
-done
+bash "$HERE/deploy.sh"
 
 cat > /etc/vpn-route-control/network.conf <<EOF
 WAN_IF=$WAN_IF
@@ -278,10 +271,6 @@ EOF
 printf 'net.ipv4.ip_forward=1\n' > /etc/sysctl.d/90-vpn-route-control.conf
 sysctl -p /etc/sysctl.d/90-vpn-route-control.conf >/dev/null
 
-for unit in vpn-route-control-gateway.service vpn-route-control-panel.service vpn-route-control-health.service vpn-route-control-health.timer; do
-  install -m 644 "$HERE/files/$unit" "/etc/systemd/system/$unit"
-done
-systemctl daemon-reload
 systemctl unmask hostapd.service || true
 systemctl disable hostapd.service dnsmasq.service >/dev/null 2>&1 || true
 systemctl stop hostapd.service dnsmasq.service >/dev/null 2>&1 || true
@@ -297,4 +286,4 @@ systemctl is-active --quiet dnsmasq.service || die "DHCP/DNS did not start"
 [[ ! -e /etc/amnezia/amneziawg/awg0.conf ]] || die "Unexpected VPN config present"
 WAN_ADDR=$(ip -4 -o addr show dev "$WAN_IF" scope global | awk 'NR == 1 {split($4,a,"/");print a[1]}')
 info "Installed. Wi-Fi: $SSID. Panel: http://$AP_IP:$PORT and http://$WAN_ADDR:$PORT"
-info "Direct internet is active. Add an AmneziaWG config in the panel to enable VPN."
+info "Direct internet is active. Add an AmneziaWG or Xray config in the panel to enable VPN."

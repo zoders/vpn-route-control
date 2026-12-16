@@ -52,6 +52,7 @@
     <div class="top-actions">
       <nav class="tabs-top" aria-label="Разделы">
         <button type="button" data-tab="home" aria-selected="true">AmneziaWG</button>
+    <button type="button" data-tab="xray" aria-selected="false">Xray</button>
         <button type="button" data-tab="net" aria-selected="false"><svg class="icon"><use href="#icon-wifi"/></svg>Сеть</button>
         <button type="button" data-tab="access" aria-selected="false"><svg class="icon"><use href="#icon-lock"/></svg>Доступ</button>
       </nav>
@@ -65,13 +66,14 @@
     <section class="glass lens panel">
       <div class="panel-head">
         <div>
-          <p class="eyebrow">Библиотека</p>
+          <p class="eyebrow" id="library-title">Библиотека</p>
           <h2>Конфиги</h2>
         </div>
         <div class="row tight">
           <button class="pill solid" id="add-open" type="button"><svg class="icon"><use href="#icon-plus"/></svg>Добавить</button>
         </div>
       </div>
+      <p class="banner" id="client-note" hidden></p>
       <p class="banner" id="drift" hidden>Файл туннеля не совпадает ни с одним сохранённым.</p>
       <div id="cards" class="cards"></div>
     </section>
@@ -91,7 +93,7 @@
         <div><dt>Состояние</dt><dd id="st-wifi">—</dd></div>
       </dl>
       <button class="pill ghost wide-btn" id="ping" type="button"><svg class="icon"><use href="#icon-ping"/></svg>Проверить связь</button>
-      <button class="pill ghost wide-btn" id="tunnel-toggle" type="button">Выключить VPN</button>
+      <button class="pill ghost wide-btn" id="tunnel-toggle" type="button" disabled>Выключить VPN</button>
     </section>
     <aside class="awg-notice glass lens" id="awg-menu" aria-label="Обновления AmneziaWG">
       <div class="awg-head">
@@ -199,6 +201,7 @@
 
   <nav class="tabbar glass lens" aria-label="Разделы">
     <button type="button" data-tab="home" aria-selected="true">AmneziaWG</button>
+    <button type="button" data-tab="xray" aria-selected="false">Xray</button>
     <button type="button" data-tab="net" aria-selected="false"><svg class="icon"><use href="#icon-wifi"/></svg>Сеть</button>
     <button type="button" data-tab="access" aria-selected="false"><svg class="icon"><use href="#icon-lock"/></svg>Доступ</button>
   </nav>
@@ -208,7 +211,11 @@
   <form id="add-form">
     <p class="eyebrow">Новый</p>
     <h2>Добавить конфиг</h2>
-    <p class="lede">Вставьте файл целиком, как его отдала Amnezia. Ключи останутся только здесь.</p>
+    <p class="lede" id="import-note"></p>
+    <label class="field" id="import-file-field" hidden>
+      <span>Файл профиля</span>
+      <input type="file" id="import-file" accept=".json,application/json">
+    </label>
     <label class="field">
       <span>Имя</span>
       <input id="add-name" maxlength="40" placeholder="Дом, резерв, поездка" autocomplete="off">

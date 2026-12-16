@@ -164,6 +164,22 @@ def nft_script(table, mode, state, ap_if, wan_if, vpn_if, ap_net, existing=False
     if existing:
         lines.append(f"delete table ip {table}")
     lines.append(f"add table ip {table}")
+    if mode == "xray":
+        pre = f"add rule ip {table} prerouting iifname {ap}"
+        lines += [
+            f"add chain ip {table} prerouting {{ type filter hook prerouting priority mangle; policy accept; }}",
+            f"{pre} udp dport 67 return",
+            f"{pre} ip daddr 224.0.0.0/4 return",
+            f"{pre} ip daddr 255.255.255.255 return",
+            f"{pre} ip saddr {subnet} meta l4proto {{ tcp, udp }} th dport 53 fib daddr type local "
+            f"tproxy to 127.0.0.1:12346 meta mark set {MARK} accept",
+            f"{pre} fib daddr type local return",
+            f"{pre} ip saddr {subnet} meta l4proto {{ tcp, udp }} "
+            f"tproxy to 127.0.0.1:12345 meta mark set {MARK} accept",
+            f"add chain ip {table} forward {{ type filter hook forward priority 0; policy accept; }}",
+            f"add rule ip {table} forward iifname {ap} drop",
+        ]
+        return "\n".join(lines) + "\n"
     if split:
         lines.append(f"add set ip {table} targets {{ type ipv4_addr; flags interval; auto-merge; }}")
         for offset in range(0, len(state["prefixes"]), 200):
@@ -227,7 +243,7 @@ def _owned_rules(ap_if):
 
 
 def apply_rules(table, mode, state_path, ap_if, wan_if, vpn_if, ap_net):
-    if mode not in ("vpn", "direct"):
+    if mode not in ("vpn", "direct", "xray"):
         raise ValueError("Некорректный режим туннеля")
     state = load_state(state_path)
     split = mode == "vpn" and state["enabled"] and bool(state["prefixes"])
@@ -244,7 +260,11 @@ def apply_rules(table, mode, state_path, ap_if, wan_if, vpn_if, ap_net):
             if priority in owned:
                 _run("ip", "-4", "rule", "del", "pref", priority)
     _run("nft", "-f", "-", input_text=script)
-    if split:
+    if mode == "xray":
+        _run("ip", "-4", "route", "replace", "local", "default", "dev", "lo", "table", VPN_TABLE)
+        _run("ip", "-4", "rule", "add", "pref", MARK_RULE_PRIORITY, "iif", ap_if,
+             "fwmark", f"{MARK}/{MARK}", "lookup", VPN_TABLE)
+    elif split:
         for priority in (MARK_RULE_PRIORITY, DIRECT_RULE_PRIORITY):
             if priority in owned:
                 _run("ip", "-4", "rule", "del", "pref", priority)
@@ -259,7 +279,7 @@ def apply_rules(table, mode, state_path, ap_if, wan_if, vpn_if, ap_net):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--table", required=True)
-    parser.add_argument("--mode", choices=("vpn", "direct"), required=True)
+    parser.add_argument("--mode", choices=("vpn", "direct", "xray"), required=True)
     parser.add_argument("--state", required=True)
     parser.add_argument("--ap-if", required=True)
     parser.add_argument("--wan-if", required=True)

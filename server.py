@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from installer.files import split_routing
+from installer.files import route_guard, split_routing, xray_client
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
@@ -411,9 +411,8 @@ def delete_config(config_id):
     with LOCK:
         folder = config_dir(config_id)
         if config_id == read_active():
-            RUNTIME["mode"] = "direct"
-            RUNTIME["online"] = False
-            save_runtime()
+            if RUNTIME.get("mode") != "xray":
+                disable_tunnel()
             ACTIVE.unlink(missing_ok=True)
             LIVE.unlink(missing_ok=True)
         for child in folder.iterdir():
@@ -540,8 +539,17 @@ def collect_status():
         route_label = "Маршрут не задан"
         route_hint = "В активном конфиге нет адреса VPN-сервера."
         via = ""
+    online = mode == "vpn" and age is not None and age < 180
+    if mode == "xray":
+        library = xray_library()
+        active = library.current()
+        item = library.item(active) if active else {}
+        endpoint = item.get("endpoint", "")
+        name = "Xray · " + item.get("name", "")
+        online = True
+        route_ok, route_label, route_hint = online, "Xray", "Правила профиля Xray"
     return {
-        "online": mode == "vpn" and age is not None and age < 180,
+        "online": online,
         "mode": mode,
         "selected_id": active,
         "handshake_age": age,
@@ -555,7 +563,7 @@ def collect_status():
         "route_ok": route_ok,
         "wifi": wifi_info,
         "temp_c": 52 + int(time.time() / 30) % 4,
-        "active_id": active if mode == "vpn" else "",
+        "active_id": active if mode != "direct" else "",
         "active_name": name,
     }
 
@@ -675,6 +683,22 @@ def ping_tunnel():
     return {"ok": True, "ms": ms}
 
 
+def xray_library():
+    return xray_client.Library(DATA, atomic_write)
+
+
+def activate_xray(key, config):
+    atomic_write(xray_library().selected, key)
+    RUNTIME.update(mode="xray", online=True, up_since=time.time())
+    save_runtime()
+
+
+def xray_request(method, path, body):
+    with LOCK:
+        return xray_library().request(method, path, body, RUNTIME.get("mode") == "xray",
+                                      activate_xray, disable_tunnel)
+
+
 def disable_tunnel():
     with LOCK:
         unchanged = RUNTIME.get("mode", "vpn") == "direct"
@@ -744,7 +768,7 @@ def load_runtime():
     elapsed = now - float(stored.get("bytes_since") or now)
     if elapsed < 0 or elapsed > 3600:
         stored["bytes_since"] = now
-    stored["online"] = stored.get("mode", "vpn") == "vpn"
+    stored["online"] = stored.get("mode", "vpn") != "direct"
     stored["up_since"] = now
     stored["wifi_state"] = "ENABLED"
     RUNTIME = stored
@@ -860,6 +884,9 @@ def change_panel_password(current, new, confirmation, ip):
     note_success(ip)
 
 
+ROUTES = route_guard.RouteGuard(ClientError)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -929,17 +956,29 @@ class Handler(BaseHTTPRequestHandler):
                 [("Set-Cookie", "opi_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0")],
             )
             return
+        revision = self.headers.get("X-Route-Revision")
+        if path.startswith("/api/xray"):
+            body = self.read_json(4_000_000) if method in ("POST", "PATCH") else {}
+            try:
+                if method == "DELETE" or (method == "POST" and path.endswith("/activate")):
+                    result = ROUTES.change(revision, xray_request, method, path, body)
+                else:
+                    result = xray_request(method, path, body)
+            except ValueError as exc:
+                raise ClientError(400, str(exc)) from exc
+            self.send_json(200, result)
+            return
         if path == "/api/status" and method == "GET":
-            self.send_json(200, collect_status())
+            self.send_json(200, ROUTES.status(collect_status))
             return
         if path == "/api/ping" and method == "POST":
             self.send_json(200, ping_tunnel())
             return
         if path == "/api/tunnel/disable" and method == "POST":
-            self.send_json(200, disable_tunnel())
+            self.send_json(200, ROUTES.change(revision, disable_tunnel))
             return
         if path == "/api/tunnel/enable" and method == "POST":
-            self.send_json(200, resume_tunnel())
+            self.send_json(200, ROUTES.change(revision, resume_tunnel))
             return
         if path == "/api/split" and method == "GET":
             self.send_json(200, split_summary())
@@ -987,7 +1026,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(201, {"ok": True, "item": item})
             return
         if path == "/api/configs/import" and method == "POST":
-            self.send_json(200, import_live())
+            self.send_json(200, ROUTES.change(revision, import_live))
             return
         match = re.fullmatch(r"/api/configs/([a-f0-9]{8})", path)
         if match and method == "GET":
@@ -1003,12 +1042,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, {"ok": True, "item": item})
             return
         if match and method == "DELETE":
-            delete_config(match.group(1))
+            ROUTES.change(revision, delete_config, match.group(1))
             self.send_json(200, {"ok": True})
             return
         action = re.fullmatch(r"/api/configs/([a-f0-9]{8})/activate", path)
         if action and method == "POST":
-            self.send_json(200, activate(action.group(1)))
+            self.send_json(200, ROUTES.change(revision, activate, action.group(1)))
             return
         raise ClientError(404, "Нет такого адреса")
 

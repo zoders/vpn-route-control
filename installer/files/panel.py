@@ -19,7 +19,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 sys.path.insert(0, str(Path(__file__).parent))
-import split_routing
+import route_guard, split_routing, xray_client
 
 CONF_PATH = os.environ.get("VRC_PANEL_CONF", "/etc/vpn-route-control/panel.conf")
 LOCK_PATH = "/run/vpn-route-control.lock"
@@ -319,7 +319,8 @@ def active_path():
 
 def tunnel_mode():
     try:
-        return "direct" if MODE_PATH.read_text(encoding="utf-8").strip() == "direct" else "vpn"
+        mode = MODE_PATH.read_text(encoding="utf-8").strip()
+        return mode if mode in ("direct", "xray") else "vpn"
     except OSError:
         return "vpn"
 
@@ -561,6 +562,69 @@ def wait_online():
     raise ClientError(502, last)
 
 
+XRAY_UNIT = "vpn-route-control-xray.service"
+
+
+def xray_library():
+    return xray_client.Library(MODE_PATH.parent, atomic_write)
+
+
+def xray_ping():
+    start = time.monotonic()
+    result = subprocess.run(
+        ["curl", "-q", "--silent", "--max-time", "10", "--noproxy", "",
+         "--proxy", "socks5h://127.0.0.1:12347", "-o", "/dev/null", "-w", "%{http_code}",
+         "https://www.gstatic.com/generate_204"], capture_output=True, timeout=12)
+    return {"ok": result.returncode == 0 and result.stdout == b"204",
+            "ms": round((time.monotonic() - start) * 1000)}
+
+
+def apply_xray():
+    run_cmd(["/usr/local/sbin/vpn-route-control-rules.sh"], 45)
+    run_cmd(["systemctl", "stop", f"awg-quick@{SETTINGS['vpn_if']}.service"], 45)
+    run_cmd(["systemctl", "restart", XRAY_UNIT], 35)
+
+
+def restore_network(mode):
+    write_tunnel_mode(mode)
+    {"direct": apply_direct_network, "vpn": apply_network, "xray": apply_xray}[mode]()
+
+
+def activate_xray(key, config):
+    library = xray_library()
+    previous = tunnel_mode()
+    backup = library.live.read_text() if library.live.exists() else None
+    atomic_write(library.live, json.dumps(config))
+    try:
+        write_tunnel_mode("xray")
+        apply_xray()
+        for _ in range(3):
+            time.sleep(0.5)
+            if xray_ping()["ok"]:
+                atomic_write(library.selected, key)
+                return
+        raise ClientError(502, "Нет ответа через Xray")
+    except Exception as exc:
+        try:
+            if backup is None:
+                library.live.unlink(missing_ok=True)
+            else:
+                atomic_write(library.live, backup)
+            restore_network(previous)
+        except Exception as rollback:
+            raise ClientError(500, "Ошибка Xray. Не удалось восстановить маршрут") from rollback
+        raise ClientError(502, "Проверка Xray не прошла. Прежний режим восстановлен") from exc
+
+
+def xray_request(method, path, body):
+    fd = hold_lock()
+    try:
+        return xray_library().request(method, path, body, tunnel_mode() == "xray",
+                                      activate_xray, disable_tunnel_locked)
+    finally:
+        release_lock(fd)
+
+
 def apply_network():
     run_cmd(["/usr/local/sbin/vpn-route-control-rules.sh"], 30)
     run_cmd(["systemctl", "restart", f"awg-quick@{SETTINGS['vpn_if']}.service"], 45)
@@ -591,9 +655,9 @@ def disable_tunnel_locked():
         apply_direct_network()
     except Exception as exc:
         write_tunnel_mode(previous_mode)
-        if previous_mode == "vpn":
+        if previous_mode in ("vpn", "xray"):
             try:
-                apply_network()
+                restore_network(previous_mode)
             except Exception as rollback_exc:
                 log("direct-mode rollback failed: " + scrub(str(rollback_exc)))
                 raise ClientError(500, "Не удалось переключить сеть и вернуть VPN") from rollback_exc
@@ -696,6 +760,14 @@ def mark_result(config_id, result):
 
 
 def activate(config_id):
+    fd = hold_lock()
+    try:
+        return activate_locked(config_id)
+    finally:
+        release_lock(fd)
+
+
+def activate_locked(config_id):
     text = normalize(read_stored(config_id))
     describe(text)
     awg = Path(SETTINGS["awg_conf"])
@@ -705,46 +777,38 @@ def activate(config_id):
         write_active(config_id)
         mark_result(config_id, "уже был включён")
         return {"ok": True, "unchanged": True}
-    fd = hold_lock()
     backup = live
     try:
         atomic_write(awg, text)
         write_tunnel_mode("vpn")
+        apply_network()
+        wait_online()
+    except Exception as exc:
+        log(f"activate {config_id} failed: {scrub(str(exc))}")
         try:
-            apply_network()
-            wait_online()
-        except Exception as exc:
-            log(f"activate {config_id} failed: {scrub(str(exc))}")
+            if backup:
+                atomic_write(awg, backup)
+            else:
+                awg.unlink(missing_ok=True)
+            restore_network(previous_mode)
+        except Exception as rollback_exc:
+            log(f"rollback failed: {scrub(str(rollback_exc))}")
+            raise ClientError(
+                500, "Переключение сорвалось, и вернуть старый конфиг тоже не удалось"
+            ) from rollback_exc
+        mark_result(config_id, "нет связи, оставлен прежний")
+        if previous_mode == "vpn":
             try:
-                if backup:
-                    atomic_write(awg, backup)
-                else:
-                    awg.unlink(missing_ok=True)
-                write_tunnel_mode(previous_mode)
-                if previous_mode == "direct":
-                    apply_direct_network()
-                else:
-                    apply_network()
-            except Exception as rollback_exc:
-                log(f"rollback failed: {scrub(str(rollback_exc))}")
-                raise ClientError(
-                    500, "Переключение сорвалось, и вернуть старый конфиг тоже не удалось"
-                ) from rollback_exc
-            mark_result(config_id, "нет связи, оставлен прежний")
-            if previous_mode == "vpn":
-                try:
-                    wait_online()
-                except ClientError:
-                    raise ClientError(502, "Связи нет. Прежний файл возвращён, туннель ещё поднимается") from exc
-            if previous_mode == "direct":
-                raise ClientError(502, "Связи нет, оставлено прямое подключение") from exc
-            raise ClientError(502, "Связи нет, снова включён прежний конфиг") from exc
-        write_active(config_id)
-        mark_result(config_id, "связь есть")
-        log(f"activated {config_id}")
-        return {"ok": True, "unchanged": False}
-    finally:
-        release_lock(fd)
+                wait_online()
+            except ClientError:
+                raise ClientError(502, "Связи нет. Прежний файл возвращён, туннель ещё поднимается") from exc
+        if previous_mode == "direct":
+            raise ClientError(502, "Связи нет, оставлено прямое подключение") from exc
+        raise ClientError(502, "Связи нет, снова включён прежний конфиг") from exc
+    write_active(config_id)
+    mark_result(config_id, "связь есть")
+    log(f"activated {config_id}")
+    return {"ok": True, "unchanged": False}
 
 
 def delete_config(config_id):
@@ -752,7 +816,8 @@ def delete_config(config_id):
     try:
         folder = config_dir(config_id)
         if config_id == read_active():
-            disable_tunnel_locked()
+            if tunnel_mode() != "xray":
+                disable_tunnel_locked()
             active_path().unlink(missing_ok=True)
             Path(SETTINGS["awg_conf"]).unlink(missing_ok=True)
         for child in folder.iterdir():
@@ -942,8 +1007,17 @@ def collect_status():
         route_ok = False
         route_label = "Нет пути"
         route_hint = "Нет пути до VPN-сервера."
+    online = mode == "vpn" and age is not None and age < 180
+    if mode == "xray":
+        library = xray_library()
+        active = library.current()
+        item = library.item(active) if active else {}
+        endpoint = item.get("endpoint", "")
+        name = "Xray · " + item.get("name", "")
+        online = subprocess.run(["systemctl", "is-active", "--quiet", XRAY_UNIT], timeout=5).returncode == 0
+        route_ok, route_label, route_hint = online, "Xray", "Правила профиля Xray"
     return {
-        "online": mode == "vpn" and age is not None and age < 180,
+        "online": online,
         "mode": mode,
         "selected_id": active,
         "handshake_age": age,
@@ -957,7 +1031,7 @@ def collect_status():
         "route_ok": route_ok,
         "wifi": wifi,
         "temp_c": temperature(),
-        "active_id": active if mode == "vpn" else "",
+        "active_id": active if mode != "direct" else "",
         "active_name": name,
     }
 
@@ -1269,6 +1343,8 @@ def upgrade_amnezia():
 
 
 def ping_tunnel():
+    if tunnel_mode() == "xray":
+        return xray_ping()
     if tunnel_mode() == "direct":
         raise ClientError(409, "VPN выключен")
     started = time.perf_counter()
@@ -1380,6 +1456,9 @@ def iface_ipv4(iface):
     return match.group(1) if match else ""
 
 
+ROUTES = route_guard.RouteGuard(ClientError)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -1449,17 +1528,29 @@ class Handler(BaseHTTPRequestHandler):
                 [("Set-Cookie", "opi_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0")],
             )
             return
+        revision = self.headers.get("X-Route-Revision")
+        if path.startswith("/api/xray"):
+            body = self.read_json(4_000_000) if method in ("POST", "PATCH") else {}
+            try:
+                if method == "DELETE" or (method == "POST" and path.endswith("/activate")):
+                    result = ROUTES.change(revision, xray_request, method, path, body)
+                else:
+                    result = xray_request(method, path, body)
+            except ValueError as exc:
+                raise ClientError(400, str(exc)) from exc
+            self.send_json(200, result)
+            return
         if path == "/api/status" and method == "GET":
-            self.send_json(200, collect_status())
+            self.send_json(200, ROUTES.status(collect_status))
             return
         if path == "/api/ping" and method == "POST":
             self.send_json(200, ping_tunnel())
             return
         if path == "/api/tunnel/disable" and method == "POST":
-            self.send_json(200, disable_tunnel())
+            self.send_json(200, ROUTES.change(revision, disable_tunnel))
             return
         if path == "/api/tunnel/enable" and method == "POST":
-            self.send_json(200, resume_tunnel())
+            self.send_json(200, ROUTES.change(revision, resume_tunnel))
             return
         if path == "/api/split" and method == "GET":
             self.send_json(200, split_summary())
@@ -1505,7 +1596,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(201, {"ok": True, "item": item})
             return
         if path == "/api/configs/import" and method == "POST":
-            self.send_json(200, import_live())
+            self.send_json(200, ROUTES.change(revision, import_live))
             return
         match = re.fullmatch(r"/api/configs/([a-f0-9]{8})", path)
         if match and method == "GET":
@@ -1521,12 +1612,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, {"ok": True, "item": item})
             return
         if match and method == "DELETE":
-            delete_config(match.group(1))
+            ROUTES.change(revision, delete_config, match.group(1))
             self.send_json(200, {"ok": True})
             return
         action = re.fullmatch(r"/api/configs/([a-f0-9]{8})/activate", path)
         if action and method == "POST":
-            self.send_json(200, activate(action.group(1)))
+            self.send_json(200, ROUTES.change(revision, activate, action.group(1)))
             return
         raise ClientError(404, "Нет такого адреса")
 

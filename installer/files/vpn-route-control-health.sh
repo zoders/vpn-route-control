@@ -8,7 +8,19 @@ if [ "$(cat /sys/class/net/${WAN_IF}/carrier 2>/dev/null || true)" != 1 ]; then
   exit 0
 fi
 ip -4 addr show dev "$AP_IF" | grep -q "inet ${AP_CIDR}" || /usr/local/sbin/vpn-route-control-address.sh
-if [ "$(cat /var/lib/vpn-route-control/tunnel-mode 2>/dev/null || true)" = direct ]; then
+MODE=$(cat /var/lib/vpn-route-control/tunnel-mode 2>/dev/null || true)
+if [ "$MODE" != xray ] && systemctl is-active --quiet vpn-route-control-xray.service; then
+  systemctl stop vpn-route-control-xray.service
+fi
+if [ "$MODE" = xray ]; then
+  systemctl stop "awg-quick@${VPN_IF}.service"
+  if ! nft list chain ip vrc-ap prerouting 2>/dev/null | grep -q tproxy ||
+     ! ip -4 rule show | grep -q "iif ${AP_IF}.*lookup 20500" ||
+     ! ip -4 route show table 20500 | grep -q "local default"; then
+    /usr/local/sbin/vpn-route-control-rules.sh
+  fi
+  systemctl is-active --quiet vpn-route-control-xray.service || systemctl restart vpn-route-control-xray.service
+elif [ "$MODE" = direct ]; then
   if systemctl is-active --quiet "awg-quick@${VPN_IF}.service"; then
     systemctl stop "awg-quick@${VPN_IF}.service"
   fi

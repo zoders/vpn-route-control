@@ -634,3 +634,29 @@ dialog[open] { animation: rise 0.35s var(--ease); }
     transition: none !important;
   }
 }
+
+.grid > .panel, .card-top h3 { min-width: 0; }
+.card-top h3, .endpoint, .profile, #live-name { overflow-wrap: anywhere; }
+.profile-counts {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  margin-top: 16px;
+  padding: 12px 0;
+  border-block: 1px solid rgba(255,255,255,.1);
+  color: var(--muted);
+  font-size: 12px;
+}
+.profile-counts b { display: block; font-size: 18px; color: white; margin-bottom: 3px; }
+.profile { margin-top: 12px; max-height: 340px; overflow: auto; font-size: 13px; }
+.profile > div { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; }
+.profile span { text-align: right; color: var(--muted); }
+@media (max-width: 1080px) {
+  .top { flex-wrap: wrap; }
+  .tabs-top button { padding: 0 11px; }
+}
+@media (max-width: 490px) {
+  .tabbar button { padding: 0 3px; font-size: 13px; }
+  .tabbar button .icon { display: none; }
+  .tabbar { gap: 2px; }
+  .profile-counts { font-size: 11px; }
+}
