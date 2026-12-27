@@ -12,3 +12,5 @@ static/vpn-route-control-icon.png
 *.p12
 *.pfx
 *.conf
+/.keys.txt
+/.orange-pi.credentials.json

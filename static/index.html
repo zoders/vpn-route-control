@@ -75,6 +75,22 @@
       </div>
       <p class="banner" id="client-note" hidden></p>
       <p class="banner" id="drift" hidden>Файл туннеля не совпадает ни с одним сохранённым.</p>
+      <section id="sub-tools" hidden>
+        <div class="sub-actions">
+          <button class="pill solid" id="sub-add">＋ Добавить подписку</button>
+          <button class="pill ghost" id="sub-refresh">Обновить все</button>
+          <button class="pill ghost" id="sub-check">Проверить все</button>
+        </div>
+        <div class="sub-actions filters">
+          <input id="sub-search" type="search" placeholder="Поиск серверов" aria-label="Поиск серверов">
+          <select id="sub-mode" aria-label="Тип проверки"><option value="tcp">TCP · порт</option><option value="tunnel">Xray · HTTPS</option></select>
+          <select id="sub-sort" aria-label="Сортировка"><option value="">По порядку</option><option value="ms">По задержке</option></select>
+          <label><input type="checkbox" id="sub-star"> Избранное</label>
+          <label><input type="checkbox" id="sub-group"> По странам</label>
+        </div>
+        <div id="sub-progress" hidden><span></span> <button class="textbtn" id="sub-cancel">Отменить</button></div>
+        <div id="subscriptions"></div>
+      </section>
       <div id="cards" class="cards"></div>
     </section>
 
@@ -207,6 +223,22 @@
   </nav>
 </div>
 
+<dialog id="sub-dialog" class="glass lens">
+  <form id="sub-form">
+    <h2 id="sub-title">Добавить подписку</h2>
+    <label class="field"><span>Ссылка подписки</span><input type="password" id="sub-url" autocomplete="off" maxlength="4096"></label>
+    <label class="field"><span>Своё название</span><input id="sub-alias" maxlength="80" placeholder="От провайдера"></label>
+    <label class="field"><span>User-Agent</span><input id="sub-agent" maxlength="180"></label>
+    <label class="field"><span>Интервал обновления в часах</span><input id="sub-hours" type="number" min="1" max="720" placeholder="От провайдера или 12 ч"></label>
+    <div class="sub-actions">
+      <label><input type="checkbox" id="sub-auto"> Автообновление</label>
+      <label><input type="checkbox" id="sub-doh"> DNS через HTTPS · Cloudflare</label>
+    </div>
+    <p class="sub-meta">Провайдер получит случайный HWID для этой подписки. Он может занять одно место в лимите устройств.</p>
+    <p class="form-error" id="sub-error" role="alert"></p>
+    <div class="row"><button type="button" class="pill ghost" id="sub-close">Отмена</button><button class="pill solid" id="sub-save">Сохранить</button></div>
+  </form>
+</dialog>
 <dialog id="add-dialog" class="glass lens">
   <form id="add-form">
     <p class="eyebrow">Новый</p>

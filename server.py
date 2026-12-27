@@ -957,6 +957,22 @@ class Handler(BaseHTTPRequestHandler):
             )
             return
         revision = self.headers.get("X-Route-Revision")
+        link = re.fullmatch(r"/api/xray/links/([a-f0-9]{16})/(support-url|announce-url|profile-web-page-url)", path)
+        if link and method == "GET":
+            sub = xray_library().subs.load()["subs"].get(link[1], {})
+            url = sub.get("meta", {}).get(link[2])
+            if not url:
+                raise ClientError(404, "Ссылка недоступна")
+            self.send_bytes(303, b"", "text/plain", [("Location", url), ("Referrer-Policy", "no-referrer")])
+            return
+        if path.startswith("/api/xray/subscriptions/") and method == "POST":
+            body = self.read_json(16384)
+            try:
+                result = xray_library().subs.request(path.rsplit("/", 1)[1], body)
+            except ValueError as exc:
+                raise ClientError(400, str(exc)) from exc
+            self.send_json(200, result)
+            return
         if path.startswith("/api/xray"):
             body = self.read_json(4_000_000) if method in ("POST", "PATCH") else {}
             try:
@@ -1138,6 +1154,8 @@ def main():
     seed()
     load_auth()
     load_runtime()
+    xray_library().subs.seed()
+    xray_library().subs.schedule()
     httpd = Server((HOST, PORT), Handler)
     log(f"эмулятор http://{HOST}:{PORT}")
     log("пароль панели хранится в data/panel-auth.json")

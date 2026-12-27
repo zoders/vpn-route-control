@@ -660,3 +660,43 @@ dialog[open] { animation: rise 0.35s var(--ease); }
   .tabbar { gap: 2px; }
   .profile-counts { font-size: 11px; }
 }
+
+/* Xray subscriptions */
+.sub-actions { display:flex; flex-wrap:wrap; align-items:center; gap:7px; margin:12px 0; }
+.sub-actions .pill, .sub-server .pill { font-size:13px; min-height:36px; padding:7px 12px; }
+.sub-actions input[type=checkbox] { width:auto; accent-color:var(--good); }
+.sub-actions label, .sub-meta, .sub-note, #sub-progress { font-size:13px; color:var(--muted); line-height:1.5; }
+.sub-actions label { margin-right:9px; cursor:pointer; }
+.sub-actions a { color:var(--good); font-size:14px; margin-right:10px; }
+.filters select, .filters input[type=search] { padding:9px; flex:1 1 118px; min-width:0; font-size:14px; color:var(--ink); }
+.filters select { color-scheme:dark; }
+.filters input[type=search] { flex:2 1 150px; }
+.sub-wrap { position:relative; background:rgba(255,255,255,.055); border:1px solid var(--line); border-radius:20px; margin:12px 0; padding:12px 14px; overflow-wrap:anywhere; }
+.sub-wrap summary { cursor:pointer; }
+.sub-wrap > .sub-box > summary { padding-right:30px; line-height:1.5; }
+.sub-box progress { width:100%; height:6px; display:block; accent-color:var(--good); margin:5px 0; }
+.sub-box .sub-box > summary { padding:12px 0 8px; color:var(--muted); font-size:13px; font-weight:600; }
+.sub-note { white-space:pre-line; margin:10px 0; }
+.sub-menu > summary { list-style:none; position:absolute; right:6px; top:6px; padding:9px; letter-spacing:1px; }
+.sub-menu > summary::-webkit-details-marker { display:none; }
+.sub-menu .sub-actions { margin:30px 0 10px; }
+.sub-server { display:grid; grid-template-columns:26px minmax(0,1fr) auto auto; align-items:center; gap:2px 6px; border-top:1px solid var(--line); padding:9px 0; font-size:14px; }
+.sub-server.selected b,.passed { color:var(--good); }
+.failed { color:var(--bad); }
+.server-title small { display:block; font-size:10px; color:var(--muted); margin-top:4px; letter-spacing:.04em; }
+.fav,.measure { border:0; padding:0; background:none; min-height:36px; }
+.fav { color:var(--warn); font-size:22px; }
+.measure { font-size:12px; font-variant-numeric:tabular-nums; }
+.technical { grid-column:2/-1; font-size:12px; color:var(--muted); min-width:0; }
+.sub-own { margin:24px 0 12px; }
+#sub-dialog { max-height:90dvh; overflow:auto; }
+#sub-dialog .field { margin-top:12px; }
+#sub-dialog .field input { padding:10px 12px; }
+#subscriptions { container-type:inline-size; }
+@container (max-width:430px) {
+  .sub-wrap { padding:10px; }
+  .sub-server { grid-template-columns:24px minmax(0,1fr) auto; }
+  .server-title { grid-column:2/-1; }
+  .measure { grid-column:2; text-align:left; }
+  .technical { grid-column:2/-1; }
+}

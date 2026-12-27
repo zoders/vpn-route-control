@@ -171,8 +171,12 @@ def nft_script(table, mode, state, ap_if, wan_if, vpn_if, ap_net, existing=False
             f"{pre} udp dport 67 return",
             f"{pre} ip daddr 224.0.0.0/4 return",
             f"{pre} ip daddr 255.255.255.255 return",
-            f"{pre} ip saddr {subnet} meta l4proto {{ tcp, udp }} th dport 53 fib daddr type local "
-            f"tproxy to 127.0.0.1:12346 meta mark set {MARK} accept",
+            # Reverse NAT restores the gateway's source port 53 on DNS replies.
+            f"add chain ip {table} dns {{ type nat hook prerouting priority dstnat; policy accept; }}",
+            f"add rule ip {table} dns iifname {ap} ip saddr {subnet} meta l4proto {{ tcp, udp }} "
+            f"th dport 53 fib daddr type local counter redirect to :12346",
+            f"add chain ip {table} input {{ type filter hook input priority filter; policy accept; }}",
+            f"add rule ip {table} input ip daddr {subnet} iifname != {ap} meta l4proto {{ tcp, udp }} th dport 12346 drop",
             f"{pre} fib daddr type local return",
             f"{pre} ip saddr {subnet} meta l4proto {{ tcp, udp }} "
             f"tproxy to 127.0.0.1:12345 meta mark set {MARK} accept",

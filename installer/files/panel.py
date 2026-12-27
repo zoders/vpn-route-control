@@ -25,6 +25,14 @@ CONF_PATH = os.environ.get("VRC_PANEL_CONF", "/etc/vpn-route-control/panel.conf"
 LOCK_PATH = "/run/vpn-route-control.lock"
 MODE_PATH = Path("/var/lib/vpn-route-control/tunnel-mode")
 SPLIT_PATH = Path("/var/lib/vpn-route-control/split.json")
+RULES_PATH = "/usr/local/sbin/vpn-route-control-rules.sh"
+LEGACY = Path(__file__).name == "orange-pi-ui.py"
+if LEGACY:
+    CONF_PATH = os.environ.get("ORANGE_PI_UI_CONF", "/etc/orange-pi-ui.conf")
+    LOCK_PATH = "/run/orange-pi-vpn.lock"
+    MODE_PATH = Path("/var/lib/orange-pi-vpn/tunnel-mode")
+    SPLIT_PATH = MODE_PATH.with_name("split.json")
+    RULES_PATH = "/usr/local/sbin/orange-pi-ap-rules.sh"
 ID_RE = re.compile(r"^[a-f0-9]{8}$")
 SECRET_KEYS = {"privatekey", "presharedkey", "password"}
 SESSIONS = {}
@@ -91,7 +99,7 @@ def load_settings():
     data["vpn_if"] = data.get("vpn_if") or "awg0"
     data["wan_if"] = data.get("wan_if") or "eth0"
     data["ap_if"] = data.get("ap_if") or "wlan0"
-    data["amnezia_source"] = data.get("amnezia_source") or "/etc/apt/sources.list.d/vpn-route-control-amnezia.list"
+    data["amnezia_source"] = data.get("amnezia_source") or ("/etc/apt/sources.list.d/amnezia.list" if LEGACY else "/etc/apt/sources.list.d/vpn-route-control-amnezia.list")
     if changed:
         write_settings(data)
     return data
@@ -295,7 +303,8 @@ def atomic_write(path, text, mode=0o600):
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".tmp-")
     try:
-        os.write(fd, text.encode("utf-8"))
+        with os.fdopen(fd, "wb", closefd=False) as stream:
+            stream.write(text.encode("utf-8"))
         os.fchmod(fd, mode)
     except Exception:
         os.close(fd)
@@ -566,7 +575,9 @@ XRAY_UNIT = "vpn-route-control-xray.service"
 
 
 def xray_library():
-    return xray_client.Library(MODE_PATH.parent, atomic_write)
+    library = xray_client.Library(MODE_PATH.parent, atomic_write)
+    library.device = True
+    return library
 
 
 def xray_ping():
@@ -580,7 +591,7 @@ def xray_ping():
 
 
 def apply_xray():
-    run_cmd(["/usr/local/sbin/vpn-route-control-rules.sh"], 45)
+    run_cmd([RULES_PATH], 45)
     run_cmd(["systemctl", "stop", f"awg-quick@{SETTINGS['vpn_if']}.service"], 45)
     run_cmd(["systemctl", "restart", XRAY_UNIT], 35)
 
@@ -591,6 +602,12 @@ def restore_network(mode):
 
 
 def activate_xray(key, config):
+    ap_ip = iface_ipv4(SETTINGS["ap_if"])
+    if not ap_ip:
+        raise ClientError(503, "У точки доступа нет IPv4-адреса")
+    for inbound in config["inbounds"]:
+        if inbound["port"] == 12346:
+            inbound["listen"] = ap_ip
     library = xray_library()
     previous = tunnel_mode()
     backup = library.live.read_text() if library.live.exists() else None
@@ -626,9 +643,9 @@ def xray_request(method, path, body):
 
 
 def apply_network():
-    run_cmd(["/usr/local/sbin/vpn-route-control-rules.sh"], 30)
+    run_cmd([RULES_PATH], 30)
     run_cmd(["systemctl", "restart", f"awg-quick@{SETTINGS['vpn_if']}.service"], 45)
-    run_cmd(["/usr/local/sbin/vpn-route-control-rules.sh"], 30)
+    run_cmd([RULES_PATH], 30)
     try:
         subprocess.run(
             ["systemctl", "start", "hostapd.service", "dnsmasq.service"],
@@ -642,7 +659,7 @@ def apply_network():
 
 def apply_direct_network():
     run_cmd(["systemctl", "stop", f"awg-quick@{SETTINGS['vpn_if']}.service"], 45)
-    run_cmd(["/usr/local/sbin/vpn-route-control-rules.sh"], 30)
+    run_cmd([RULES_PATH], 30)
     run_cmd(["systemctl", "start", "hostapd.service", "dnsmasq.service"], 30)
 
 
@@ -705,11 +722,11 @@ def update_split(changes):
         split_routing.save_state(SPLIT_PATH, updated)
         if tunnel_mode() == "vpn":
             try:
-                run_cmd(["/usr/local/sbin/vpn-route-control-rules.sh"], 45)
+                run_cmd([RULES_PATH], 45)
             except Exception as exc:
                 split_routing.save_state(SPLIT_PATH, previous)
                 try:
-                    run_cmd(["/usr/local/sbin/vpn-route-control-rules.sh"], 45)
+                    run_cmd([RULES_PATH], 45)
                 except Exception as rollback_exc:
                     log("split routing rollback failed: " + scrub(str(rollback_exc)))
                     raise ClientError(500, "Не удалось вернуть прежние правила маршрутизации") from rollback_exc
@@ -1050,7 +1067,7 @@ def version_is_newer(candidate, installed):
     return result.returncode == 0
 
 
-POLICY_CACHE = Path("/run/vpn-route-control-amnezia-policy.json")
+POLICY_CACHE = Path("/run/orange-pi-amnezia-policy.json" if LEGACY else "/run/vpn-route-control-amnezia-policy.json")
 
 
 def read_package_policy():
@@ -1529,6 +1546,22 @@ class Handler(BaseHTTPRequestHandler):
             )
             return
         revision = self.headers.get("X-Route-Revision")
+        link = re.fullmatch(r"/api/xray/links/([a-f0-9]{16})/(support-url|announce-url|profile-web-page-url)", path)
+        if link and method == "GET":
+            sub = xray_library().subs.load()["subs"].get(link[1], {})
+            url = sub.get("meta", {}).get(link[2])
+            if not url:
+                raise ClientError(404, "Ссылка недоступна")
+            self.send_bytes(303, b"", "text/plain", [("Location", url), ("Referrer-Policy", "no-referrer")])
+            return
+        if path.startswith("/api/xray/subscriptions/") and method == "POST":
+            body = self.read_json(16384)
+            try:
+                result = xray_library().subs.request(path.rsplit("/", 1)[1], body)
+            except ValueError as exc:
+                raise ClientError(400, str(exc)) from exc
+            self.send_json(200, result)
+            return
         if path.startswith("/api/xray"):
             body = self.read_json(4_000_000) if method in ("POST", "PATCH") else {}
             try:
@@ -1738,6 +1771,7 @@ def main():
     os.umask(0o077)
     SETTINGS = load_settings()
     ensure_seed()
+    xray_library().subs.schedule()
     if not ensure_binds():
         raise SystemExit("nowhere to listen")
     threading.Thread(target=bind_loop, name="rebind", daemon=True).start()

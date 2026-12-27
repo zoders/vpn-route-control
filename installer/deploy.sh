@@ -20,7 +20,7 @@ HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
   install -m 644 geoip.dat geosite.dat LICENSE /usr/local/share/vpn-route-control/xray/
 )
 install -m 644 "$HERE/files/route_guard.py" /usr/local/sbin/route_guard.py
-install -m 644 "$HERE/files/xray_client.py" /usr/local/sbin/xray_client.py
+install -m 644 "$HERE"/files/xray_*.py /usr/local/sbin/
 install -m 755 "$HERE/files/panel.py" /usr/local/sbin/vpn-route-control-panel.py
 install -m 644 "$HERE/files/split_routing.py" /usr/local/sbin/split_routing.py
 for name in endpoint rules start health address; do

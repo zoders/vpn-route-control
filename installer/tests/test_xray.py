@@ -20,11 +20,14 @@ class XrayTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         settings = {"history_dir": str(self.root / "configs"), "awg_conf": str(self.root / "awg0.conf"),
-                    "vpn_if": "awg0"}
+                    "vpn_if": "awg0", "ap_if": "wlan0"}
         mocks = patch.multiple(panel, MODE_PATH=self.root / "mode", LOCK_PATH=str(self.root / "lock"),
                                SETTINGS=settings)
         mocks.start()
         self.addCleanup(mocks.stop)
+        address = patch.object(panel, "iface_ipv4", return_value="10.66.66.1")
+        address.start()
+        self.addCleanup(address.stop)
         self.lib = panel.xray_library()
         self.item = self.lib.save({"text": LINK})
         self.path = "/api/xray/" + self.item["id"]
@@ -60,6 +63,10 @@ class XrayTest(unittest.TestCase):
         panel.write_tunnel_mode("vpn")
         panel.xray_request("POST", self.path + "/activate", {})
         self.assertEqual(panel.tunnel_mode(), "xray")
+        traffic, dns, check = json.loads(self.lib.live.read_text())["inbounds"]
+        self.assertEqual(dns["listen"], "10.66.66.1")
+        self.assertNotIn("streamSettings", dns)
+        self.assertEqual([traffic["listen"], check["listen"]], ["127.0.0.1"] * 2)
         self.assertTrue(panel.xray_request("GET", "/api/xray", {})["items"][0]["active"])
         self.assertIn(["systemctl", "stop", "awg-quick@awg0.service"], [c.args[0] for c in run.call_args_list])
         panel.xray_request("DELETE", self.path, {})
@@ -81,6 +88,8 @@ class XrayTest(unittest.TestCase):
     def test_tproxy(self):
         script = split_routing.nft_script("vrc-ap", "xray", {}, "wlan0", "eth0", "awg0", "10.0.0.0/24")
         self.assertIn("tproxy to 127.0.0.1:12345", script)
-        self.assertIn("tproxy to 127.0.0.1:12346", script)
+        self.assertNotIn("tproxy to 127.0.0.1:12346", script)
+        self.assertIn("th dport 53 fib daddr type local counter redirect to :12346", script)
+        self.assertIn('iifname != "wlan0" meta l4proto { tcp, udp } th dport 12346 drop', script)
         self.assertIn('forward iifname "wlan0" drop', script)
         self.assertNotIn("masquerade", script)

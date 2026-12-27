@@ -282,6 +282,7 @@ function button(label, act, className) {
 }
 
 function paintCards(payload) {
+  if (payload.subscriptions) paintSubscriptions(payload);
   const signature = JSON.stringify({
     mode: splitTunnelMode,
     drift: payload.drift,
@@ -671,6 +672,9 @@ function selectTab(name) {
     $("tunnel-toggle").disabled = true;
     libraryPath = xray ? "/api/xray" : "/api/configs";
     $("library-title").textContent = xray ? "Xray · VLESS" : "Библиотека";
+    $("sub-tools").hidden = !xray;
+    $("add-open").lastChild.textContent = xray ? "Добавить конфиг" : "Добавить";
+    $("library-title").nextElementSibling.textContent = xray ? "Подписки" : "Конфиги";
     $("awg-menu").hidden = xray;
     $("split-card").hidden = xray;
     $("drift").hidden = true;
@@ -894,3 +898,195 @@ async function boot() {
 }
 
 boot();
+
+// Subscription controls share the existing revision-guarded route switch.
+let subPayload, subSignature, editingSub;
+function element(tag, cls, text) {
+  const el = document.createElement(tag);
+  el.className = cls;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+function action(label, click, cls = "pill ghost") {
+  const el = element("button", cls, label);
+  el.type = "button";
+  el.onclick = click;
+  return el;
+}
+async function subRequest(path, body = {}) {
+  const result = await api("/api/xray/subscriptions/" + path, {method:"POST", body});
+  await tick();
+  return result;
+}
+function runSub(path, body) {
+  return subRequest(path, body).catch(e => toast(e.message, true));
+}
+function editSub(s) {
+  editingSub = s?.id;
+  $("sub-title").textContent = s ? "Настройки подписки" : "Добавить подписку";
+  $("sub-url").value = "";
+  $("sub-url").required = !s;
+  $("sub-url").placeholder = s ? "Не менять ссылку" : "https://… или happ://add/…";
+  $("sub-alias").value = s?.alias || "";
+  $("sub-hours").value = s?.interval || "";
+  $("sub-agent").value = s?.agent || "Happ/3.0.0";
+  $("sub-auto").checked = s?.auto ?? true;
+  $("sub-doh").checked = s?.doh ?? false;
+  $("sub-error").textContent = "";
+  openDialog("sub-dialog");
+}
+$("sub-add").onclick = () => editSub();
+$("sub-close").onclick = () => closeDialog("sub-dialog");
+$("sub-dialog").onclose = () => { $("sub-url").value = ""; };
+$("sub-form").onsubmit = async event => {
+  event.preventDefault();
+  const save = $("sub-save");
+  save.disabled = true;
+  save.textContent = "Загрузка…";
+  try {
+    await subRequest("save", {sid:editingSub, url:$("sub-url").value.trim(), alias:$("sub-alias").value,
+      interval:Number($("sub-hours").value), agent:$("sub-agent").value, auto:$("sub-auto").checked, doh:$("sub-doh").checked});
+    closeDialog("sub-dialog");
+    toast("Подписка сохранена");
+  } catch (error) {
+    $("sub-error").textContent = error.message;
+  } finally {
+    save.disabled = false;
+    save.textContent = "Сохранить";
+  }
+};
+const probeMode = () => $("sub-mode").value;
+$("sub-refresh").onclick = () => runSub("refresh");
+$("sub-check").onclick = () => runSub("check", {mode:probeMode()});
+$("sub-cancel").onclick = () => runSub("cancel");
+for (const id of ["sub-search","sub-group","sub-mode","sub-sort","sub-star"]) {
+  $(id).oninput = () => paintSubscriptions(subPayload, true);
+}
+function disclosure(key, open, title) {
+  const box = element("details", "sub-box");
+  const pref = "xray-open-" + key;
+  box.open = localStorage.getItem(pref) === null ? open : localStorage.getItem(pref) === "1";
+  const summary = element("summary", "", title);
+  box.append(summary);
+  box.ontoggle = () => { if (box.isConnected) localStorage.setItem(pref, Number(box.open)); };
+  return box;
+}
+const stamp = sec => new Date(sec*1000).toLocaleString("ru", {dateStyle:"short", timeStyle:"short"});
+function usage(head, data) {
+  if (!data) return;
+  const used = (data.upload || 0) + (data.download || 0);
+  const gb = n => (n/1073741824).toLocaleString("ru", {maximumFractionDigits:2}) + " ГиБ";
+  if ("upload" in data || "download" in data) {
+    head.append(element("p","sub-meta",gb(used) + (data.total ? " из " + gb(data.total) + " · осталось " + gb(Math.max(0,data.total-used)) : " использовано")));
+    if (data.total) {
+      const bar = element("progress","");
+      bar.max = data.total;
+      bar.value = used;
+      head.append(bar);
+    }
+  } else if (data.total) head.append(element("p","sub-meta","Лимит " + gb(data.total)));
+  if (data.expire && data.expire < 8640000000000) {
+    const days = Math.ceil((data.expire*1000-Date.now())/86400000);
+    head.append(element("p", days <= 3 ? "result" : "sub-meta", (days>0 ? "До " : "Истекла ") + stamp(data.expire) + (days>0 ? " · " + days + " дн." : "")));
+  }
+}
+function country(name) {
+  const flag = name.match(/\p{Regional_Indicator}{2}/u)?.[0];
+  if (flag) {
+    const code = Array.from(flag, c => String.fromCharCode(c.codePointAt(0)-127397)).join("");
+    return flag + " " + new Intl.DisplayNames(["ru"], {type:"region"}).of(code);
+  }
+  return name.match(/Германия|Россия|Франция|США|Япония|Нидерланды|Финляндия|Польша|Турция|Germany|Netherlands|France|USA|Japan|Russia|Finland|Poland|Turkey/i)?.[0] || "Другие";
+}
+function serverRow(r, stars) {
+  const row = element("article","sub-server" + (r.active ? " selected" : ""));
+  const star = stars.includes(r.id);
+  const info = element("div","server-title");
+  const title = (r.active ? "● " : "") + (/\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(r.name) ? "" : "◎ ") + r.name;
+  info.append(element("b","",title), element("small","",["VLESS", r.network, r.security].join(" · ").toUpperCase()));
+  const fav = action(star ? "★" : "☆", () => runSub("star",{id:r.id}), "fav");
+  fav.setAttribute("aria-label", star ? "Убрать из избранного" : "В избранное");
+  const result = r.checks[probeMode()];
+  const method = probeMode() === "tcp" ? "TCP" : "Xray";
+  const check = action(method + " " + (!result ? "↻" : result.ms === null ? "×" : result.ms + " мс"),
+    () => runSub("check",{mode:probeMode(),id:r.id}), "measure " + (result ? result.ms === null ? "failed" : "passed" : ""));
+  check.title = result ? stamp(result.at) + (result.ms === null ? " · Недоступен" : " · Доступен") : "Проверить сервер";
+  const connect = action(r.active ? "Активен" : "Включить", () => {
+    if (otherClientActive() && !confirm("Переключить Wi-Fi с AmneziaWG на Xray?")) return;
+    changeRoute("/api/xray/"+r.id+"/activate",r.id,"Туннель переключён");
+  }, "pill ghost");
+  connect.disabled = r.active || !!applyingId;
+  const detail = element("details","technical");
+  detail.append(element("summary","", "Подробности"));
+  detail.ontoggle = async () => {
+    if (!detail.open || detail.childElementCount > 1) return;
+    try {
+      detail.append(renderProfile((await api("/api/xray/"+r.id)).details));
+      for (const [key,v] of Object.entries(r.checks)) detail.append(element("p","sub-meta",key.toUpperCase()+" · "+stamp(v.at)+" · "+(v.ms===null?"Недоступен":v.ms+" мс")));
+    } catch (e) { toast(e.message,true); }
+  };
+  row.append(fav,info,check,connect,detail);
+  return row;
+}
+function paintSubscriptions(payload, force=false) {
+  if (!payload) return;
+  subPayload = payload;
+  const {subscriptions, stars, probe, held} = payload;
+  $("sub-progress").hidden = !probe.running;
+  $("sub-progress").firstElementChild.textContent = (probe.mode==="tcp"?"TCP":"Xray")+" · "+probe.done+" / "+probe.total;
+  const signature = JSON.stringify([subscriptions,stars,held,applyingId]);
+  if (!force && signature === subSignature) return;
+  subSignature = signature;
+  const root = $("subscriptions");
+  root.replaceChildren();
+  if (held) root.append(element("p","banner","● "+held+" отсутствует в подписке. Подключение сохранено до переключения."));
+  const query = $("sub-search").value.toLowerCase().trim();
+  for (const s of subscriptions) {
+    const meta = s.meta;
+    const active = s.rows.find(r => r.active);
+    const box = disclosure(s.id,!meta.collapsed,"");
+    if (query || $("sub-star").checked) { box.open = true; box.ontoggle = null; }
+    const head = box.firstElementChild;
+    head.append(element("strong","", "◈ " + s.title + " · " + s.rows.length));
+    if (active) head.append(element("p","passed","● "+active.name));
+    usage(head,meta.traffic);
+    head.append(element("p","sub-meta", (s.busy ? "Обновляется…" : "Обновлено "+stamp(s.updated)) + (s.auto ? " · каждые "+(s.interval || meta.interval || 12)+" ч" : " · вручную")));
+    if (s.error || s.skipped) head.append(element("p","result",s.error || "Пропущено записей · "+s.skipped));
+    const menu = element("details","sub-menu");
+    menu.append(element("summary","","•••"));
+    const options = element("div","sub-actions");
+    options.append(action("Настройки",()=>editSub(s)),action("Обновить",()=>runSub("refresh",{sid:s.id})),
+      action("Проверить",()=>runSub("check",{mode:probeMode(),sid:s.id})),
+      action("Удалить",()=>{if(confirm("Удалить подписку «"+s.title+"»?")) runSub("remove",{sid:s.id});},"pill danger"));
+    menu.append(options);
+    const wrap = element("section","sub-wrap");
+    wrap.append(menu,box);
+    root.append(wrap);
+    if (meta.announce) box.append(element("p","sub-note",meta.announce));
+    const links = element("div","sub-actions");
+    for (const [key,label] of [["profile-web-page-url","Кабинет"],["support-url","Поддержка"],["announce-url","Подробнее"]]) {
+      if (!meta[key] || !meta[key].startsWith("/api/xray/links/")) continue;
+      const link = element("a","",label);
+      link.href = meta[key];
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      links.append(link);
+    }
+    if (links.childElementCount) box.append(links);
+    const rows = s.rows.filter(r => (r.name+" "+r.group).toLowerCase().includes(query) && (!$("sub-star").checked || stars.includes(r.id)));
+    const latency = r => r.checks[probeMode()]?.ms ?? Infinity;
+    if ($("sub-sort").value) rows.sort((a,b)=>latency(a)-latency(b));
+    const groups = new Map();
+    for (const r of rows) {
+      const key = $("sub-group").checked ? country(r.name) : r.group;
+      if (!groups.has(key)) {
+        const group = key ? disclosure(s.id+"-"+key,true,key) : box;
+        if (key) box.append(group);
+        groups.set(key,group);
+      }
+      groups.get(key).append(serverRow(r,stars));
+    }
+    if (!rows.length) box.append(element("p","sub-meta","Нет совпадений"));
+  }
+  root.append(element("h3","sub-own","Свои конфигурации"));
+}
