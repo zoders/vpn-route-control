@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh VPN routing when the active uplink changes
+After=network.target
+
+[Service]
+ExecStart=/usr/local/sbin/vpn-route-control-wan.sh monitor
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

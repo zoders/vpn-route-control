@@ -4,6 +4,10 @@ set -eu
 exec 9>/run/vpn-route-control.lock
 flock -n 9 || exit 0
 
+if [ -f /usr/local/sbin/vpn-route-control-wan.sh ]; then
+  . /usr/local/sbin/vpn-route-control-wan.sh
+  select_wan || exit 0
+fi
 if [ "$(cat /sys/class/net/${WAN_IF}/carrier 2>/dev/null || true)" != 1 ]; then
   exit 0
 fi
@@ -29,7 +33,13 @@ else
   endpoint=$(/usr/local/sbin/vpn-route-control-endpoint.sh)
   route=$(ip route get "$endpoint" 2>/dev/null || true)
   case "$route" in
-    *"dev ${WAN_IF}"*) ;;
+    *"dev ${WAN_IF}"*)
+      if [ -n "${WAN_GW:-}" ]; then
+        case "$route" in
+          *"via $WAN_GW "*) ;;
+          *) /usr/local/sbin/vpn-route-control-rules.sh ;;
+        esac
+      fi ;;
     *) /usr/local/sbin/vpn-route-control-rules.sh ;;
   esac
   restart=0

@@ -679,7 +679,7 @@ def disable_tunnel_locked():
                 log("direct-mode rollback failed: " + scrub(str(rollback_exc)))
                 raise ClientError(500, "Не удалось переключить сеть и вернуть VPN") from rollback_exc
         raise ClientError(502, "Не удалось выключить VPN, прежний режим восстановлен") from exc
-    log("tunnel disabled; Wi-Fi uses Ethernet")
+    log("tunnel disabled; Wi-Fi uses the active WAN")
     return {"ok": True, "unchanged": False}
 
 
@@ -991,7 +991,19 @@ def temperature():
     return round(chosen / 1000)
 
 
+def active_wan():
+    primary = SETTINGS["wan_if"]
+    if Path("/usr/local/sbin/vpn-route-control-wan.sh").exists():
+        routes = command_text(["ip", "-4", "route", "show", "default"])
+        for line in routes.splitlines():
+            match = re.search(r"\bdev (\S+)", line)
+            if match and "linkdown" not in line and match[1] in (primary, "usb0"):
+                return match[1]
+    return primary
+
+
 def collect_status():
+    wan = active_wan()
     mode = tunnel_mode()
     endpoint = current_endpoint() if mode == "vpn" else ""
     route = route_for(endpoint) if endpoint else ""
@@ -1009,13 +1021,11 @@ def collect_status():
     via_match = re.search(r"\bvia\s+(\d+\.\d+\.\d+\.\d+)", route)
     if via_match:
         via = via_match.group(1)
-    if f"dev {SETTINGS['wan_if']}" in route:
+    if f"dev {wan}" in route:
         route_ok = True
-        route_label = f"По кабелю на {via}" if via else "По кабелю"
-        route_hint = (
-            "Это путь до VPN-сервера: по кабелю на роутер. "
-            "Интернет с телефонов идёт отдельно, уже внутри туннеля."
-        )
+        label = "USB-модем" if wan == "usb0" else "По кабелю"
+        route_label = f"{label} → {via}" if via else label
+        route_hint = "Маршрут до VPN-сервера через " + wan
     elif route:
         route_ok = False
         route_label = "Через сам туннель"
@@ -1041,7 +1051,8 @@ def collect_status():
         "rx": rx,
         "tx": tx,
         "endpoint": endpoint,
-        "lan_ip": iface_ipv4(SETTINGS["wan_if"]),
+        "lan_ip": iface_ipv4(wan),
+        "wan_if": wan,
         "route_label": route_label,
         "route_hint": route_hint,
         "route_via": via,

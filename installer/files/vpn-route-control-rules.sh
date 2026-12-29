@@ -3,6 +3,10 @@ set -eu
 . /etc/vpn-route-control/network.conf
 STATE=/run/vpn-route-control.endpoint
 MODE=$(cat /var/lib/vpn-route-control/tunnel-mode 2>/dev/null || true)
+if [ -f /usr/local/sbin/vpn-route-control-wan.sh ]; then
+  . /usr/local/sbin/vpn-route-control-wan.sh
+  select_wan || true
+fi
 sysctl -w net.ipv4.ip_forward=1 >/dev/null
 
 if [ "$MODE" != xray ]; then
